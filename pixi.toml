@@ -33,6 +33,7 @@ native-live2d = { cmd = "python -m flet_anim build-live2d", description = "编�
 doctor = { cmd = "python -m flet_anim doctor --probe", description = "检查渲染后端" }
 models = { cmd = "python scripts/tools/models.py", description = "收集官方公开示例模型到 .models（测试用，不入库）" }
 samples = { cmd = "python -m flet_anim examples fetch spine", description = "下载 Lumi 示例模型（供测试和试用）" }
+cli = { cmd = "python -m app.studio.cli", description = "命令行解包 LPK / WPK" }
 test = { cmd = "python scripts/tools/run_tests.py", description = "并行运行测试；可加名称片段筛选" }
 check = { cmd = "ruff check main.py app scripts", description = "静态检查" }
 build = { cmd = "python scripts/tools/build.py", description = "打包当前系统的桌面版到 dist/" }

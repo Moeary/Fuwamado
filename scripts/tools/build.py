@@ -6,15 +6,17 @@
 
 Steps:
 
-1. Stage only what the app needs in build/flet-src: main.py, app/ and the five
-   Spine runtimes (native/spine). Live2D is never staged: every user accepts
+1. Stage only what the app needs in build/flet-src: main.py, app/, the five
+   Spine runtimes (native/spine) and the Spine converter with its license
+   (native/converter). Live2D is never staged: every user accepts
    Live2D's agreements personally.
 2. Write pyproject.toml there from ``PYPROJECT`` with app/version.py's version.
 3. Run ``flet build`` there, for this machine's CPU only: the runtimes hold one.
 4. macOS: check the CPU of the executables. All: refuse a build with Live2D files.
 5. Launch the result with a temporary data folder and let it play the Lumi
    sample (app/ui/smoke.py): it must know it is packaged, find all five Spine
-   runtimes in itself and show a picture that is not empty.
+   runtimes in itself, show a picture that is not empty, convert and edit the
+   sample, and start the PSD worker and the MCP server.
 6. Zip it as dist/Fuwamado-<Platform>-<amd64|arm64>-v<version>.zip.
 7. macOS: forget the build's own bundles in Launch Services, so Spotlight and
    "Open With" do not list them.
@@ -35,6 +37,7 @@ import zipfile
 from pathlib import Path
 
 from flet_anim.spine.runtime import LIBRARY, PINS, runtime_dir
+from native import CONVERTER
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGE = ROOT / "build" / "flet-src"
@@ -55,7 +58,16 @@ name = "fuwamado"
 version = "{version}"
 description = "Live2D and Spine preview"
 requires-python = ">=3.13,<3.14"
-dependencies = ["flet[desktop]==1.1.4", "flet-anim[spine,live2d,lottie]==0.8.0"]
+dependencies = [
+  "flet[desktop]==1.1.4",
+  "flet-anim[spine,live2d,lottie]==0.8.0",
+  "numpy>=2.1,<3",
+  "pillow>=12.1",
+  "filetype>=1.2,<2",
+  "psd-tools>=1.17,<2",
+  "opencv-python-headless>=4.13.0.92,<5",
+  "mcp>=1.28,<2",
+]
 
 [tool.flet]
 product = "Fuwamado"
@@ -66,6 +78,9 @@ company = "Moeary"
 [tool.flet.app]
 path = "."
 module = "main"
+
+[tool.flet.compile]
+packages = false  # OpenCV reads its config.py when it is imported
 """
 
 
@@ -82,6 +97,8 @@ def stage(version: str) -> None:
     missing = [family for family in PINS if not (runtime_dir(family) / LIBRARY).is_file()]
     if missing:
         raise SystemExit(f"Spine runtimes missing: {', '.join(missing)}. Run: pixi run native")
+    if not CONVERTER.is_file():
+        raise SystemExit("The Spine converter is missing. Run: pixi run native converter")
     if STAGE.exists():
         shutil.rmtree(STAGE)
     skip = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
@@ -91,6 +108,11 @@ def stage(version: str) -> None:
     for family in PINS:
         source = runtime_dir(family)
         shutil.copytree(source, STAGE / "native/spine/abi2" / family, ignore=skip)
+    converter = STAGE / "native/converter"
+    converter.mkdir()
+    shutil.copy2(CONVERTER, converter)
+    for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):  # must accompany the library
+        shutil.copy2(ROOT / "third_party/spine_converter" / notice, converter)
     (STAGE / "assets").mkdir()
     shutil.copy2(ICON, STAGE / "assets" / "icon.png")
     (STAGE / "pyproject.toml").write_text(PYPROJECT.format(version=version), encoding="utf-8")
@@ -170,6 +192,9 @@ def smoke(program: Path) -> None:
         (not report["packaged"], "it does not know it is packaged"),
         (report["spine"] != list(PINS), "Spine runtimes are missing"),
         (not report.get("model", {}).get("drawn"), "the picture is empty"),
+        (not report.get("editor", {}).get("drawn"), "the editor's picture is empty"),
+        (report.get("helpers", {}).get("psd_worker") is not True, "the PSD worker does not start"),
+        (not report.get("helpers", {}).get("mcp_tools"), "the MCP server does not start"),
         (process.returncode != 0, f"exit code {process.returncode}"),
     ) if bad]
     if problems:

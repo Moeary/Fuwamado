@@ -7,7 +7,7 @@ Development options:
 
     --open PATH        open this model
     --add-folder PATH  add this folder to the library
-    --route NAME       library / viewer / settings
+    --route NAME       library / viewer / editor / extract / tools / settings
     --viewport WxH     window size
     --theme MODE       auto / light / dark, for this run only
     --lang LANG        zh / en / ja (saved: point FUWAMADO_DATA_DIR elsewhere for checks)
