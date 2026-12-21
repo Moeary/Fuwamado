@@ -176,8 +176,8 @@ class Shell:
         app_config.set("export_dir", str(path.parent))
         self.notify("success", tr("Picture saved", "截图已保存", "画像を保存しました"), str(path))
 
-    def notify(self, kind: str, title: str, content: str = "") -> None:
-        notice(self.page, kind, title, content)
+    def notify(self, kind: str, title: str, content: str = "", action: str = "", on_action=None) -> None:
+        notice(self.page, kind, title, content, action, on_action, duration_ms=10000 if on_action else 4000)
 
     # ── runtimes ─────────────────────────────────────────────────────────────
 

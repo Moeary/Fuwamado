@@ -16,7 +16,7 @@ from pages import PageCase
 from app.ui import routes
 from app.ui.components.curve_editor import CurveEditor, Track
 from app.ui.stores.editor import READY
-from app.ui.stores.editor_live2d import PARTS
+from app.ui.stores.editor_live2d import LOOK, PARTS
 
 MODELS = Path(__file__).resolve().parents[2] / ".models"
 HIYORI = MODELS / "live2d/Hiyori/Hiyori.model3.json"
@@ -136,6 +136,36 @@ class Live2DEditorTest(PageCase):
         doc.undo_selection()
         self.assertEqual(doc.state.selection, (first,))
         await self.texts()
+
+    async def test_motions_change_the_arms(self):
+        store, doc = self.store, self.doc
+        self.assertEqual(doc.part_opacities("", 0), {"PartArmA": 1.0, "PartArmB": 0.0})
+        name = next(m["name"] for m in doc.session.motion_catalog() if str(m["entry"].get("File")).endswith("Hiyori_m06.motion3.json"))
+        store.select_animation(name)
+        self.assertEqual(doc.part_opacities(name, 1), {"PartArmA": 0.0, "PartArmB": 1.0})
+        arms = {d["id"]: d["opacity"] for d in doc.mesh()["drawables"] if d["parent_part_id"] == "PartArmA"}
+        self.assertEqual(set(arms.values()), {0.0})
+
+    async def test_skins(self):
+        doc, look = self.doc, self.doc.look
+        doc.set_tab(LOOK)
+        doc.select([next(d["id"] for d in doc.drawables if d["texture_index"] == 1)])
+        self.assertEqual(look.texture, 1)
+        before = look.picture()
+        look.replace_texture(HIYORI.parent / "Hiyori.2048/texture_00.png")
+        self.assertNotEqual(look.picture(), before)
+        self.assertEqual(self.store.player.sent["replace_texture"][0], 1)
+        self.assertTrue(look.capture("Odd"))
+        found = await look.inspect(HIYORI)
+        self.assertTrue(found["automatic_mapping"])
+        self.assertTrue(look.import_skin(HIYORI, "Again", None))
+        self.assertEqual([s["name"] for s in look.skins()], ["Original", "Odd", "Again"])
+        self.assertEqual(look.picture(), before)
+        look.apply(look.skins()[1]["id"])
+        look.rename(look.skins()[1]["id"], "Stranger")
+        self.assertIn("Stranger", await self.texts())
+        look.remove(look.skins()[1]["id"])
+        self.assertEqual(len(look.skins()), 2)
 
     async def test_save_and_recover(self):
         import tempfile

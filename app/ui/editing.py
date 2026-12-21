@@ -16,6 +16,7 @@ from ..presentation import playback, shortcuts
 from . import routes
 from .components.export_dialog import show_export
 from .components.form import note
+from .look_editing import LookEditing
 from .services import pickers
 from .services.dialogs import confirm, dialog_open, prompt_text
 from .stores.editor import READY, REFUSED, free_path
@@ -29,6 +30,7 @@ NEW_SECONDS = 2.0
 class Editing:
     def __init__(self, shell):
         self.shell = shell
+        self.look = LookEditing(self)
 
     @property
     def store(self):
@@ -38,7 +40,7 @@ class Editing:
     def page(self) -> ft.Page:
         return self.shell.page
 
-    def _failed(self, title: str, exc: Exception) -> None:
+    def failed(self, title: str, exc: Exception) -> None:
         _log.warning("%s: %s", title, exc, exc_info=not isinstance(exc, REFUSED))
         self.shell.notify("error", title, str(exc) or type(exc).__name__)
 
@@ -99,7 +101,7 @@ class Editing:
         try:
             target = await store.save_copy(Path(folder))
         except REFUSED as exc:
-            self._failed(tr("Could not save", "保存失败", "保存できませんでした"), exc)
+            self.failed(tr("Could not save", "保存失败", "保存できませんでした"), exc)
             return False
         self.shell.notify("success", tr("Saved a copy", "已保存副本", "コピーを保存しました"), str(target))
         return True
@@ -115,7 +117,7 @@ class Editing:
             await store.run(tr("Exporting the model", "正在导出模型", "モデルを書き出し中"),
                             lambda _progress, _cancelled: store.doc.export_model(target))
         except REFUSED as exc:
-            self._failed(tr("Export failed", "导出失败", "書き出しに失敗しました"), exc)
+            self.failed(tr("Export failed", "导出失败", "書き出しに失敗しました"), exc)
             return
         self.shell.notify("success", tr("Model exported", "模型已导出", "モデルを書き出しました"), str(target))
 

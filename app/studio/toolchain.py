@@ -97,6 +97,11 @@ def find_photoshop(explicit: object = None) -> Path | None:
     return _find("tool_photoshop", explicit, ("Photoshop",) if sys.platform == "win32" else (), places)
 
 
+def find_image_editor(explicit: object = None) -> Path | None:
+    """What opens textures; None leaves the choice to the system."""
+    return _find("tool_image_viewer", explicit, ())
+
+
 def find_spine_editor(explicit: object = None) -> Path | None:
     """The official editor's command line; it makes real .spine projects."""
     places: list[Path] = []

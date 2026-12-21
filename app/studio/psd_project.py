@@ -1283,6 +1283,7 @@ def _copy_workspace(source_dir: Path, target_dir: Path) -> None:
         source_dir,
         target_dir,
         ignore=shutil.ignore_patterns("*.pretty.json", "*.preview.json", "__pycache__"),
+        dirs_exist_ok=True,  # reading the project at the same time makes its folders again
     )
 
 

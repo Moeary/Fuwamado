@@ -12,9 +12,10 @@ from ...presentation import shortcuts
 from ..components.form import note, number_input, text_input
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
-from ..stores.editor_live2d import BOX, MOVE, PARAMETERS, PARTS, PICK
+from ..stores.editor_live2d import BOX, LOOK, MOVE, PARAMETERS, PARTS, PICK
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Size, Space
+from .editor_look import look_tab
 
 
 def _hint(text: str, action: str) -> str:
@@ -211,6 +212,8 @@ def _parts(shell, state) -> list[ft.Control]:
             ft.Container(expand=True, content=note(shell, tr(f"{count} of {len(doc.drawables)} selected", f"已选 {count} / {len(doc.drawables)}",
                                                              f"{count} / {len(doc.drawables)} 選択中"))),
             ft.TextButton(tr("Select these", "全选列表", "一覧を選択"), on_click=lambda _e: doc.select(d["id"] for d in shown)),
+            _button(shell, AppIcon.LAYERS, tr("Export the selected as a PSD", "将所选导出为 PSD", "選択を PSD に書き出す"),
+                    lambda: shell.editing.look.export_psd(selected=True), disabled=nothing),
             ft.TextButton(tr("Clear", "清空", "解除"), disabled=nothing, on_click=lambda _e: doc.select(()))]),
     ]
     if state.shared and not nothing:
@@ -248,10 +251,12 @@ def _Panel(doc):
     store = shell.editor
     state, _ = ft.use_state(doc.state)
     ft.use_state(store.state)
+    ft.use_state(doc.look.state)
     if store.doc is not doc:  # just closed; the page is about to take this panel out
         return ft.Container()
-    tabs = [(PARAMETERS, tr("Parameters", "参数", "パラメータ")), (PARTS, tr("Parts", "部件", "パーツ"))]
-    body = {PARAMETERS: _parameters, PARTS: _parts}[state.tab](shell, state)
+    tabs = [(PARAMETERS, tr("Parameters", "参数", "パラメータ")), (PARTS, tr("Parts", "部件", "パーツ")),
+            (LOOK, tr("Look", "外观", "外観"))]
+    body = {PARAMETERS: _parameters, PARTS: _parts, LOOK: look_tab}[state.tab](shell, state)
     return ft.Column(expand=True, spacing=Space.SM, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
         ft.SegmentedButton(selected=[state.tab], show_selected_icon=False, on_change=lambda e: doc.set_tab(next(iter(e.control.selected))),
                            segments=[ft.Segment(value=v, label=label) for v, label in tabs]),

@@ -76,17 +76,17 @@ async def export(player, target: Path, options: ExportOptions, *, keep_view: boo
     return await _write(images, target, options, progress, cancelled)
 
 
-async def export_poses(copy, target: Path, options: ExportOptions, pose: Callable[[float], tuple], look: list[tuple] = (), *,
+async def export_poses(copy, target: Path, options: ExportOptions, pose: Callable[[float], list[tuple]], look: list[tuple] = (), *,
                        settle: Callable[..., Awaitable[None]] | None = None,
                        progress: Callable[[float], None] = lambda _part: None,
                        cancelled: Callable[[], bool] = lambda: False) -> Path:
-    """Draw ``copy``, an unmounted player, once for every frame with the command ``pose(seconds)`` gives."""
+    """Draw ``copy``, an unmounted player, once for every frame with the commands ``pose(seconds)`` gives."""
     times = frame_times(options.start, options.end, options.fps, options.speed)
     step = 1 / options.fps
     images = []
     async with copy.session() as session:
         await session.frame(0)
-        frame = await session.frame(0, *look, pose(times[0]))
+        frame = await session.frame(0, *look, *pose(times[0]))
         if errors := [data for kind, data in frame.events if kind == "error"]:
             raise RuntimeError(str(errors[0]))
         if settle is not None:
@@ -94,7 +94,7 @@ async def export_poses(copy, target: Path, options: ExportOptions, pose: Callabl
         for index, seconds in enumerate(times):
             if cancelled():
                 raise InterruptedError
-            images.append((await session.frame(step if index or settle else 0, pose(seconds))).image())
+            images.append((await session.frame(step if index or settle else 0, *pose(seconds))).image())
             progress(len(images) / len(times) * 0.8)
     return await _write(images, target, options, progress, cancelled)
 

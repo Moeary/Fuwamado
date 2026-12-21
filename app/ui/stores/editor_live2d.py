@@ -19,16 +19,18 @@ from ...i18n import tr
 from ...live2d import EditorLive2D
 from ...presentation import curves
 from ...studio.live2d_editor_session import Live2DEditorSession
+from ...studio.live2d_pose import pose_groups, posed_parts
 from ...studio.live2d_selection import SelectionScene, combine_selection
 from ...studio.psd_selection import selection_uv_constraints
 from ...studio.selection_history import SelectionHistory
 from ..components.box_overlay import BoxOverlay
 from ..components.curve_editor import Track
 from ..components.parameter_list import ParameterList
+from .appearance import Appearance
 
 _log = logging.getLogger(__name__)
 
-PARAMETERS, PARTS, LOOK, EXPORT = "parameters", "parts", "look", "export"
+PARAMETERS, PARTS, LOOK = "parameters", "parts", "look"
 MOVE, PICK, BOX = "move", "pick", "box"
 VALUES_EVERY = 0.15  # seconds between two updates of the parameter list while playing
 SETTLE_SECONDS = 1.5  # physics hang still on the first pose before an export begins
@@ -67,7 +69,6 @@ class Live2DState:
     sharing: tuple[str, ...] | None = None  # None until checked
     dynamics: Dynamics = Dynamics()
     expressions: tuple[str, ...] = ()
-    texture: int = 0
     view: int = 0  # raised when only this document's own view changes
 
 
@@ -82,8 +83,10 @@ class Live2DDocument:
         self.manual = False  # the user moved a slider: show those values instead of the animation
         self.region: dict | None = None  # the box the selection came from, while it still describes it
         self.selections = SelectionHistory()
+        self.look = Appearance(self)
         self._alpha_cache: dict = {}
         self._values_at = 0.0
+        self._groups = pose_groups(self.session.root, self.session.original_document)
         self._parts: dict[str, float] = {}
         self._hidden_before: tuple[str, ...] = ()
         self._last_pick: tuple[tuple[float, float], int] = ((-1.0, -1.0), 0)
@@ -237,25 +240,30 @@ class Live2DDocument:
     def pose(self, name: str, seconds: float) -> dict[str, float]:
         return self.session.pose_at(name or None, seconds, overrides=self.manual)
 
+    def part_opacities(self, name: str, seconds: float) -> dict[str, float]:
+        """What the motion's pose groups show, below what was set by hand."""
+        posed = posed_parts(self._groups, self.session.project.motions.get(name), seconds) if self._groups else {}
+        known = {p["id"] for p in self.parts}
+        return {**{part: value for part, value in posed.items() if part in known}, **self.session.part_overrides}
+
     def show(self, name: str, seconds: float, *, playing: bool) -> None:
         values = self.pose(name, seconds)
         self.player.set_pose(values)
+        self._show_parts(self.part_opacities(name, seconds))
         now = time.monotonic()
         if not playing or now - self._values_at >= VALUES_EVERY:
             self._values_at = now
             self.parameters.set_values(values)
         if not playing:
-            self._show_visibility()
+            self.player.set_drawables(self.multipliers())
 
-    def _show_visibility(self) -> None:
-        opacities = dict(self.session.part_overrides)
+    def _show_parts(self, opacities: dict[str, float]) -> None:
         for part in [p for p in self._parts if p not in opacities]:
             self.player.set_part_opacity(part, None)
         for part, value in opacities.items():
             if self._parts.get(part) != value:
                 self.player.set_part_opacity(part, value)
         self._parts = opacities
-        self.player.set_drawables(self.multipliers())
 
     def multipliers(self) -> dict[str, float]:
         """What the picture multiplies the ArtMeshes' opacity with."""
@@ -269,7 +277,7 @@ class Live2DDocument:
         if self.player is None:
             return
         state = self.state
-        if state.tab == PARTS:
+        if state.tab in (PARTS, LOOK):
             self.player.set_outlines(state.selection, state.sharing or ())
         else:
             self.player.set_outlines([state.picked] if state.picked and state.tab == PARAMETERS else [])
@@ -376,11 +384,13 @@ class Live2DDocument:
         if chosen == state.selection:
             return
         state.selection, self.region, state.sharing = chosen, region, None
+        if (first := next((d for d in self.drawables if chosen and d["id"] == chosen[0]), None)) is not None:
+            self.look.state.texture = first["texture_index"]
         if record:
             self.selections.record((chosen, None))
         self._show_outlines()
         if state.isolated and self.player is not None:
-            self._show_visibility()
+            self.player.set_drawables(self.multipliers())
         if state.shared:
             self.store.shell.page.run_task(self._find_sharing)
 
@@ -397,13 +407,18 @@ class Live2DDocument:
             self.select(following[0], record=False)
         self.state.view += 1
 
+    def mesh(self, pose: dict[str, float] | None = None) -> dict:
+        """The ArtMeshes at the playhead, or in ``pose`` when effects moved the model further."""
+        name, seconds = self.store.state.animation, self.store.time
+        return self.session.exact_pose_mesh(pose or self.pose(name, seconds), self.part_opacities(name, seconds), self.multipliers())
+
     def scene(self) -> SelectionScene:
         """The ArtMeshes as they lie in the shown pose."""
         store = self.store
         pose = self.pose(store.state.animation, store.time)
         if self.player is not None and self.state.dynamics.active:
             pose = {**pose, **(self.player.state.get("values") or {})}
-        snapshot = self.session.exact_pose_mesh(pose, self.session.part_overrides, self.multipliers())
+        snapshot = self.mesh(pose)
         return SelectionScene(snapshot, self.session.texture_paths, alpha_cache=self._alpha_cache)
 
     def canvas_point(self, px: float, py: float) -> tuple[float, float]:
@@ -489,7 +504,7 @@ class Live2DDocument:
     def toggle_isolated(self) -> None:
         self.state.isolated = not self.state.isolated
         if self.player is not None:
-            self._show_visibility()
+            self.player.set_drawables(self.multipliers())
 
     def opacity(self, identifier: str) -> float:
         return float(self.session.drawable_opacity_overrides.get(identifier, 1.0))
@@ -584,22 +599,23 @@ class Live2DDocument:
         animation, dynamics = self.store.state.animation, self.state.dynamics
         copy = EditorLive2D(self.session.model_path, width=options.width, height=options.height, pixel_ratio=1,
                             motion=None, auto_blink=dynamics.blink, auto_breath=dynamics.breath, physics=dynamics.physics)
-        look: list[tuple] = [("part", part, value) for part, value in self.session.part_overrides.items()]
-        look.append(("drawables", self.multipliers()))
+        look: list[tuple] = [("drawables", self.multipliers())]
         if dynamics.expression:
             look.append(("expression", dynamics.expression))
         if keep_view and self.player._view_transform:
             look.append(("view", *self.player._view_transform))
 
-        def pose(seconds: float) -> tuple:
-            return "pose", self.session.pose_at(animation or None, seconds, overrides=not animation)
+        def pose(seconds: float) -> list[tuple]:
+            parts = self.part_opacities(animation, seconds)
+            return [("pose", self.session.pose_at(animation or None, seconds, overrides=not animation)),
+                    *(("part", part, value) for part, value in parts.items())]
 
         async def settle(session, times, step: float) -> None:
             if dynamics.active:  # hang still, then once through, so that a loop has no seam
                 for _ in range(round(SETTLE_SECONDS / step)):
-                    await session.frame(step, pose(times[0]))
+                    await session.frame(step, *pose(times[0]))
                 for seconds in times[1:]:
-                    await session.frame(step, pose(seconds))
+                    await session.frame(step, *pose(seconds))
 
         return await animation_render.export_poses(copy, target, options, pose, look, settle=settle, progress=progress,
                                                    cancelled=cancelled)
