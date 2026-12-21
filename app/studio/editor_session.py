@@ -183,6 +183,7 @@ class SpineEditorSession:
         self.workspace = Path(temporary.name)
         self.preview_root = self.workspace / "preview"
         self._textures: dict[str, bytes] = {}
+        self._preview_textures: dict[str, bytes] = {}
         self._undo: list[dict] = []
         self._redo: list[dict] = []
         # Hashing the whole document is the cost of ``dirty``; recompute it
@@ -714,26 +715,45 @@ class SpineEditorSession:
         finally:
             shutil.rmtree(stage, ignore_errors=True)
 
-    def prepare_preview(self):
-        """Write an edited render copy, preserving source and export inputs."""
-        from app.studio.spine_preview import load_spine_asset
-        if not self.preview_root.exists():
+    def write_preview(self, extra_animations: dict | None = None) -> tuple[Path, set[str]]:
+        """Write an edited render copy, preserving source and export inputs.
+
+        Returns the skeleton file and the names of the texture pages that
+        differ from the previous copy.  ``extra_animations`` exist only there.
+        """
+        first = not self.preview_root.exists()
+        if first:
             self.preview_root.mkdir()
             for relative, source in self.project.references.items():
                 target = self.preview_root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
+        document = self.document
+        if extra_animations:
+            document = {**document, "animations": {**document.get("animations", {}), **extra_animations}}
         relative = self.project.model_path.relative_to(self.project.source_root).with_suffix(".json")
         target = self.preview_root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(self.document, ensure_ascii=False, allow_nan=False), encoding="utf-8")
-        for relative, source in self.project.references.items():
-            if relative in self._textures:
-                (self.preview_root / relative).write_bytes(self._textures[relative])
-            elif source.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-                # Undoing a texture replacement restores the copied source.
-                shutil.copy2(source, self.preview_root / relative)
-        return load_spine_asset(target)
+        # A renderer may be reading the previous copy.
+        partial = target.with_name(target.name + ".part")
+        partial.write_text(json.dumps(document, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        partial.replace(target)
+        changed = set()
+        for relative in self._textures.keys() | self._preview_textures.keys():
+            data = self._textures.get(relative)
+            if data is self._preview_textures.get(relative):
+                continue
+            if data is not None:
+                (self.preview_root / relative).write_bytes(data)
+            else:  # undoing a texture replacement restores the copied source
+                shutil.copy2(self.project.references[relative], self.preview_root / relative)
+            changed.add(Path(relative).name)
+        self._preview_textures = dict(self._textures)
+        return target, changed
+
+    def prepare_preview(self):
+        from app.studio.spine_preview import load_spine_asset
+        return load_spine_asset(self.write_preview()[0])
 
     def save_copy(self, output: str | Path) -> dict:
         output = Path(output).expanduser().resolve()

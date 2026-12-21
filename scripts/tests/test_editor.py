@@ -1,5 +1,6 @@
 """The editor on the official samples: its stores are real, only the player is a stand-in."""
 import asyncio
+import shutil
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,12 +14,15 @@ import flet as ft
 import flet_anim as anim
 from pages import PageCase
 
+from app.spine import EditorSpine
 from app.ui import routes
 from app.ui.components.curve_editor import CurveEditor, Track
 from app.ui.stores.editor import READY
 from app.ui.stores.editor_live2d import LOOK, PARTS
+from app.ui.stores.editor_spine import ATLAS, BONE, REGION, SETUP, SLOT, TRANSLATE
 
 MODELS = Path(__file__).resolve().parents[2] / ".models"
+SPINEBOY = MODELS / "spine/3.8/spineboy/spineboy-pro.json"
 HIYORI = MODELS / "live2d/Hiyori/Hiyori.model3.json"
 
 
@@ -30,7 +34,7 @@ class Player(ft.Image):
         self.width, self.height, self.sent, self.state, self._view_transform = width, height, {}, {}, None
 
     def __getattr__(self, name):
-        if name.startswith(("set_", "replace_")) or name in ("play", "pause", "seek", "reload"):
+        if name.startswith(("set_", "replace_", "load_", "hide_", "outline_", "draw_", "pose_", "_send")) or name in ("play", "pause", "seek", "reload"):
             return lambda *args, **kwargs: self.sent.__setitem__(name, args)
         raise AttributeError(name)
 
@@ -187,6 +191,119 @@ class Live2DEditorTest(PageCase):
                 self.assertTrue(await store.restore(record), store.state.error)
         self.assertTrue(store.state.dirty)
         self.assertEqual(store.doc.session.keyframes(store.state.animation, "ParamAngleX")[0]["value"], 7.0)
+
+
+@unittest.skipUnless(SPINEBOY.is_file() and anim.available("spine", family="3.8"), "needs the sample model and the Spine 3.8 runtime")
+class SpineEditorTest(PageCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.store = self.shell.editor
+        self.shell.select(routes.EDITOR)
+        self.store.stage_resized(400, 560)
+        with patch("app.ui.stores.editor_spine.EditorSpine", lambda *a, **k: Player()):
+            await self.store.open(SPINEBOY)
+        self.assertEqual(self.store.state.error, "")
+        self.doc, self.player = self.store.doc, self.store.player
+        self.player.state = {"skin": "default"}
+        self.store._ready(SimpleNamespace(control=self.player, data={}), self.store._generation)
+        self.store.select_animation("walk")
+        self.renderer = EditorSpine(self.doc.src, animation="walk", loop=False, width=400, height=560)
+
+    async def asyncTearDown(self):
+        self.store._ticker.cancel()
+        await self.store.close_model()
+        await super().asyncTearDown()
+
+    def on_stage(self, bone: str, part: float = 0.5) -> tuple[float, float]:
+        """A point of the stage on a bone."""
+        state, item = self.player.state, self.doc.session.bone(bone)
+        x, y, a, _b, c, _d, _active = state["bones"][self.doc.session.document["bones"].index(item)]
+        length = item.get("length", 0) * part
+        sx, sy, tx, ty = state["projection"]
+        return 200 + ((x + a * length) * sx + tx) * 200, 280 - ((y + c * length) * sy + ty) * 280
+
+    async def test_bones_slots_and_history(self):
+        store, doc = self.store, self.doc
+        async with self.renderer.session() as session:
+            async def render(*commands):
+                self.player.state = (await session.frame(0, *commands)).state
+
+            store.seek(0.3)
+            await render(("seek", 0.3))
+            keys = len(doc.session.get_bone_track("walk", "head", "rotate")["keyframes"])
+            doc.toggle_bones()
+            x, y = self.on_stage("head")
+            store.drag_start(x, y)
+            store.drag_move(x + 30, y + 5, 0, 0)
+            name, values = self.player.sent["pose_bone"]
+            self.assertEqual((name, list(values)), ("head", ["rotation"]))
+            await render(("bone", name, values))
+            held = self.player.state["bones"]
+            store.drag_end()
+            self.assertEqual((doc.track("walk").key, store.state.track), (("head", "rotate"), doc.track("walk").label))
+            self.assertIn("load_document", self.player.sent)
+            self.assertGreaterEqual(len(store.frames()), keys)
+            # The key shows exactly what the drag did.
+            await render(("document", []), ("animation", "walk", False, 0), ("seek", 0.3))
+            for a, b in zip(held, self.player.state["bones"], strict=True):
+                for u, v in zip(a, b, strict=True):
+                    self.assertAlmostEqual(u, v, delta=0.01)
+            # Hiding a slot is a step of the same history, but no change of the model.
+            doc.toggle_bones()
+            frame = await session.frame(0, ("hit", x, y))
+            slots = next(data["slots"] for kind, data in frame.events if kind == "hit")
+            self.assertIn("head", slots)
+            doc.select(SLOT, slots[0])
+            doc.solo()
+            self.assertEqual(len(doc.state.hidden), len(doc.session.document["slots"]) - 1)
+            store.undo()
+            self.assertEqual((doc.state.hidden, store.state.dirty, store.state.can_redo), ((), True, True))
+            store.undo()
+            self.assertEqual((store.state.dirty, store.state.can_undo), (False, False))
+            store.redo()
+            store.redo()
+            self.assertEqual((store.state.dirty, store.state.can_redo, len(doc.state.hidden) > 1), (True, False, True))
+
+    async def test_slots_setup_and_atlas(self):
+        store, doc = self.store, self.doc
+        store.seek(0.5)
+        doc.select(SLOT, "goggles")
+        doc.set_attachment(None)
+        self.assertEqual(doc.slot_keys("goggles"), [{"time": 0.5, "name": None}])
+        self.assertIsNone(doc.attachment("goggles"))
+        order = doc.draw_order()
+        doc.move_slot(-2)
+        self.assertEqual(doc.draw_order().index("goggles"), order.index("goggles") - 2)
+        store.select_animation("")
+        self.assertEqual((store.state.animation, store.duration, self.player.sent["set_animation"]), ("", 0.0, (SETUP,)))
+        self.assertEqual((doc.attachment("goggles"), doc.draw_order()), ("goggles", order))
+        doc.select(BONE, "head")
+        doc.set_setup("x", 50.0)
+        self.assertEqual(doc.session.bone("head")["x"], 50.0)
+        region = doc.region_of("goggles")
+        doc.set_tab(ATLAS)
+        doc.select(REGION, doc.region_key(region))
+        self.assertEqual((region["name"], doc.targets()), ("goggles", ["goggles"]))
+        picture = Path(self.doc.session.workspace) / "new.png"
+        doc.region_image(region).transpose(0).save(picture)
+        self.player.sent.clear()
+        if doc.replace_region(region, picture):  # its shape mirrored still fits the region
+            self.assertEqual(self.player.sent["load_document"], ({"spineboy.png"},))
+        store.select_animation("walk")
+        doc.set_tool(TRANSLATE)
+        self.assertTrue(await self.texts())
+
+    async def test_saved_copy_and_plain_model(self):
+        store, doc = self.store, self.doc
+        doc.set_duration(3.0)
+        self.assertEqual(store.duration, 3.0)
+        model = doc.export_model(doc.session.workspace.parent / f"{doc.session.workspace.name}-plain")
+        self.addCleanup(shutil.rmtree, model.parent)
+        self.assertTrue(store.state.dirty and doc.dirty)
+        self.assertFalse((model.parent / "lpk_spine_editor.json").exists())
+        saved = await store.save_copy(model.parent)
+        self.assertTrue((saved / "lpk_spine_editor.json").is_file())
+        self.assertFalse(store.state.dirty)
 
 
 if __name__ == "__main__":

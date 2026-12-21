@@ -14,6 +14,7 @@ from ..core.models import LIVE2D
 from ..i18n import tr
 from ..presentation import playback, shortcuts
 from . import routes
+from .atlas_editing import AtlasEditing
 from .components.export_dialog import show_export
 from .components.form import note
 from .look_editing import LookEditing
@@ -31,6 +32,7 @@ class Editing:
     def __init__(self, shell):
         self.shell = shell
         self.look = LookEditing(self)
+        self.atlas = AtlasEditing(self)
 
     @property
     def store(self):

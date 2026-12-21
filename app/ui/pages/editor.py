@@ -194,9 +194,10 @@ def _timeline(shell) -> ft.Control:
 
     head = ft.Row(spacing=0, scroll=ft.ScrollMode.AUTO, height=52, controls=[
         ft.Dropdown(key=f"animations:{state.revision}:{state.animation}", width=220, dense=True, editable=True, enable_filter=True, disabled=not ready,
-                    hint_text=tr("No animation", "没有动作", "モーションなし"), value=state.animation or None, menu_height=360,
-                    options=[ft.DropdownOption(key=n, text=label) for n, label in names.items()],
-                    on_select=lambda e: store.select_animation(e.control.value or ""),
+                    hint_text=tr("No animation", "没有动作", "モーションなし"), value=(state.animation or " ") if state.animation in names else None, menu_height=360,
+                    # An entry without a name (Spine's setup pose) needs a key all the same.
+                    options=[ft.DropdownOption(key=n or " ", text=label) for n, label in names.items()],
+                    on_select=lambda e: store.select_animation("" if e.control.value == " " else e.control.value or ""),
                     on_focus=lambda _e: setattr(shell, "typing", True), on_blur=lambda _e: setattr(shell, "typing", False)),
         button(shell, AppIcon.ADD, hint(tr("New animation", "新建动作", "新しいモーション"), "new_animation"),
                lambda: run(editing.new_animation), disabled=not ready),
@@ -210,6 +211,8 @@ def _timeline(shell) -> ft.Control:
         button(shell, StateIcon.LOOP.pick(state.looping), tr("Repeat", "循环播放", "繰り返し"),
                lambda: setattr(state, "looping", not state.looping), on=state.looping, disabled=still),
         _playback_menu(shell),
+        *([number_input(shell, tr("Seconds", "时长", "長さ"), store.duration, store.doc.set_duration, width=80, disabled=still)]
+          if hasattr(store.doc, "set_duration") else []),
         ft.Container(padding=ft.Padding.symmetric(horizontal=Space.SM), content=ft.Row([store.clock], tight=True)),
         ft.VerticalDivider(width=Space.LG),
         button(shell, AppIcon.ADD_KEY, hint(tr("Key the present value here", "在当前时间添加关键帧", "現在の値をキーにする"), "add_key"),
@@ -220,7 +223,7 @@ def _timeline(shell) -> ft.Control:
     ])
     parts: list[ft.Control] = [head]
     if opened:
-        label = track.label if track else tr("No track", "未选择轨道", "トラックなし")
+        label = state.track or tr("No track", "未选择轨道", "トラックなし")
         parts.append(ft.Row(spacing=Space.SM, height=44, controls=[
             ft.Container(expand=True, padding=ft.Padding.only(left=Space.SM), content=ft.Text(
                 label, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, style=text_style(TYPE.label))), *_key_tools(shell)]))

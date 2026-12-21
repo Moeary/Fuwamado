@@ -4,7 +4,9 @@ A frame is a dict as app/studio reads and writes it: ``time``, one number per
 channel (``value``, or ``x`` and ``y``), ``interpolation`` (linear, stepped,
 inverse_stepped, bezier) towards the next frame, and for a Bezier ``bezier``:
 ``{channel: [x1, y1, x2, y2]}`` relative to the segment.  A flat segment has no
-height to be relative to; ``bezier_value_scale`` then gives one.
+height to be relative to; ``bezier_value_scale`` then gives one.  With
+``bezier_shared`` (Spine 3.8) the curve says how far the value got, so a flat
+segment stays flat.
 """
 from __future__ import annotations
 
@@ -19,6 +21,8 @@ Frames = list[dict]
 
 def scale_of(frame: dict, following: dict, channel: str) -> float:
     height = following[channel] - frame[channel]
+    if frame.get("bezier_shared"):
+        return height
     return frame.get("bezier_value_scale", {}).get(channel, height if abs(height) > 1e-12 else 1.0)
 
 
@@ -52,6 +56,8 @@ def _between(frame: dict, following: dict, channel: str, time: float) -> float:
         return frame[channel] + (following[channel] - frame[channel]) * part
     x1, y1, x2, y2 = frame.get("bezier", {}).get(channel, EASE)
     height = scale_of(frame, following, channel)
+    if height == 0:
+        return frame[channel]
     end = (following[channel] - frame[channel]) / height
     low, high = 0.0, 1.0
     for _ in range(24):  # the time of a Bezier only grows, so halving finds its parameter
@@ -126,9 +132,11 @@ def move_handle(frames: Sequence[dict], index: int, channel: str, which: int, ti
     scale = scale_of(frame, following, channel)
     x = max(0.0, min(1.0, (time - frame["time"]) / (following["time"] - frame["time"])))
     x = min(x, points[2]) if which == 0 else max(x, points[0])  # the first one never passes the second
-    points[2 * which], points[2 * which + 1] = x, (value - frame[channel]) / scale
+    points[2 * which] = x
+    if scale:
+        points[2 * which + 1] = (value - frame[channel]) / scale
     frame.setdefault("bezier", {})[channel] = points
-    if abs(following[channel] - frame[channel]) <= 1e-12:
+    if scale and abs(following[channel] - frame[channel]) <= 1e-12:
         frame.setdefault("bezier_value_scale", {})[channel] = scale
     return result
 

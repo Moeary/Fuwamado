@@ -63,6 +63,7 @@ class EditorState:
     looping: bool = True
     speed: float = 1.0
     play_range: tuple[float, float] | None = None
+    track: str = ""  # the label of the timeline's track
     key: int | None = None  # the selected keyframe of the track
     busy: str = ""  # a background task's name
     progress: float | None = None
@@ -156,8 +157,9 @@ class EditorStore(StageStore):
             state.path = restored["source"]
             state.name = Path(restored["source"]).stem
         state.playing, state.play_range, state.key, self.time = False, None, None, 0.0
-        state.animation = next(iter(doc.animations()), "")
+        state.animation = next(filter(None, doc.animations()), "")
         self.changed()
+        doc.animation_selected(state.animation)
         if self._ticker is None:
             self._ticker = asyncio.create_task(self._tick())
 
@@ -239,7 +241,7 @@ class EditorStore(StageStore):
             return
         names = doc.animations()
         if state.animation not in names:
-            state.animation = next(iter(names), "")
+            state.animation = next(filter(None, names), "")
             state.key = None
         state.dirty, state.can_undo, state.can_redo = doc.dirty, doc.can_undo, doc.can_redo
         state.revision += 1
@@ -275,7 +277,9 @@ class EditorStore(StageStore):
         frames = self.frames()
         if self.state.key is not None and self.state.key >= len(frames):
             self.state.key = None
-        self.curve.show(self.track, frames, self.duration or 1.0, selected=self.state.key,
+        track = self.track
+        self.state.track = track.label if track else ""
+        self.curve.show(track, frames, self.duration or 1.0, selected=self.state.key,
                         play_range=self.state.play_range)
 
     def show_pose(self) -> None:
