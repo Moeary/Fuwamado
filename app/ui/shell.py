@@ -15,7 +15,9 @@ import flet_anim as anim
 
 from ..config import app_config
 from ..core import runtimes
+from ..core.animation_render import safe_name
 from ..i18n import current_language, tr
+from ..studio.animation_export import SUFFIXES
 from . import routes
 from .layout import LayoutState
 from .services import desktop, pickers
@@ -70,12 +72,51 @@ class Shell:
 
     async def open_model(self, path: str | Path) -> None:
         self.state.destination = routes.VIEWER
-        await self.viewer.open(path)
+        await self.viewer.open_source(path)
 
     async def pick_model(self) -> None:
-        path = await pickers.pick_model(tr("Open a model", "打开模型", "モデルを開く"))
-        if path:
-            await self.open_model(path)
+        paths = await pickers.pick_files(tr("Open a model, picture, package or archive", "打开模型、图片、资源包或压缩包",
+                                            "モデル・画像・パッケージ・アーカイブを開く"), multiple=False)
+        if paths:
+            await self.open_model(paths[0])
+
+    async def open_folder(self) -> None:
+        if folder := await pickers.pick_folder(tr("Open a folder", "打开文件夹", "フォルダーを開く")):
+            await self.open_model(folder)
+
+    async def save_source(self) -> None:
+        """Keep what an opened package holds."""
+        folder = await pickers.pick_folder(tr("Save the contents in", "将内容保存到", "内容の保存先"))
+        if not folder:
+            return
+        try:
+            target = await self.viewer.save_source(Path(folder))
+        except OSError as exc:
+            self.notify("error", tr("Could not save the files", "保存失败", "保存できませんでした"), str(exc))
+            return
+        self.notify("success", tr("Files saved", "已保存", "保存しました"), str(target))
+
+    async def export_animation(self, options, keep_view: bool) -> None:
+        viewer = self.viewer
+        suffix = SUFFIXES[options.format]
+        title = tr("Export animation", "导出动画", "アニメーションを書き出す")
+        name = safe_name(viewer.state.name)
+        if suffix:
+            target = await pickers.pick_save(title, name + suffix, app_config.get("export_dir"))
+        else:  # a folder of pictures
+            folder = await pickers.pick_folder(title)
+            target = str(Path(folder) / f"{name}_frames") if folder else ""
+        if not target:
+            return
+        try:
+            written = await viewer.export(Path(target), options, keep_view=keep_view)
+        except Exception as exc:
+            _log.exception("Could not export %s", target)
+            self.notify("error", tr("Export failed", "导出失败", "書き出しに失敗しました"), str(exc))
+            return
+        if written is not None:
+            app_config.set("export_dir", str(written.parent))
+            self.notify("success", tr("Animation exported", "动画已导出", "アニメーションを書き出しました"), str(written))
 
     async def pick_folder(self) -> None:
         folder = await pickers.pick_folder(tr("Add a model folder", "添加模型文件夹", "モデルフォルダーを追加"))

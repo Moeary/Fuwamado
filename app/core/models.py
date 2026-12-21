@@ -6,6 +6,7 @@ from pathlib import Path
 
 LIVE2D = "live2d"
 SPINE = "spine"
+IMAGE = "image"  # only in the preview; the library lists models
 
 
 @dataclass(frozen=True, slots=True)

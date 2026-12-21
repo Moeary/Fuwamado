@@ -31,9 +31,17 @@ def prepare_environment(environ=os.environ) -> None:
     environ.setdefault("FLET_ANIM_LIVE2D_HOME", str(live2d_home()))
 
 
+def temp_dir():
+    return app_data_dir() / "temp"
+
+
 def prepare() -> None:
+    from .core.sources import clean  # after prepare_environment: it imports flet_anim
+
     app_data_dir().mkdir(parents=True, exist_ok=True)
     setup_logging()
+    if temp_dir().is_dir():
+        clean(temp_dir())
     logging.getLogger(__name__).info(
         "Fuwamado %s starting (Python %s, %s %s, %s)", __version__, platform.python_version(),
         sys.platform, platform.machine(), "packaged" if is_packaged() else "source")

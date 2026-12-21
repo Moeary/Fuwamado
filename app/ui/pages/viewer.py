@@ -3,30 +3,32 @@ from __future__ import annotations
 
 import io
 import math
+import os
 from functools import cache
 
 import flet as ft
 from PIL import Image
 
 from ...config import BACKDROPS, app_config
-from ...core.models import LIVE2D
+from ...core.models import IMAGE, LIVE2D
 from ...i18n import tr
 from ...presentation.library_view import kind_label
 from ...presentation.viewport import STEP
+from ..components.export_dialog import show_export
+from ..components.form import note
 from ..components.page_frame import message
 from ..components.split_handle import SplitHandle
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
 from ..stores.viewer import EMPTY, FAILED, LOADING, READY
 from ..theme import palette_for, text_style
-from ..tokens import TYPE, Radius, Size, Space
+from ..tokens import PICTURE_GROUNDS, TYPE, Radius, Size, Space
 
 SPEEDS = (0.25, 0.5, 1.0, 1.5, 2.0)
 WHEEL = 0.0015  # zoom per logical pixel scrolled
 CHECKER = ("#FFFFFF", "#D5D8DC")  # the usual picture of transparency, the same in both themes
 CHECK = 12  # logical pixels per square
 TIMELINE_HEIGHT = 24
-SOLID = {"black": "#000000", "white": "#FFFFFF", "green": "#00B140"}
 
 
 def _backdrop_label(name: str) -> str:
@@ -53,7 +55,7 @@ def _checker_tile() -> bytes:
 def _backdrop(shell, name: str) -> dict:
     if name == "checker":
         return {"image": ft.DecorationImage(src=_checker_tile(), repeat=ft.ImageRepeat.REPEAT)}
-    return {"bgcolor": SOLID.get(name, palette_for(shell.page).lowest)}
+    return {"bgcolor": PICTURE_GROUNDS.get(name, palette_for(shell.page).lowest)}
 
 
 # ── the stage ────────────────────────────────────────────────────────────────
@@ -95,6 +97,61 @@ def _stage(shell) -> ft.Control:
     )
 
 
+@cache
+def _picture_data(path: str, _stamp: int) -> tuple[bytes | str, str]:
+    """What the client can show, and "size · format". It reads TGA and BMP itself only on some systems."""
+    with Image.open(path) as image:
+        details = f"{image.width} × {image.height} · {image.format}"
+        if image.format not in ("TGA", "BMP"):
+            return path, details
+        data = io.BytesIO()
+        image.convert("RGBA").save(data, "PNG")
+        return data.getvalue(), details
+
+
+def _picture(path: str) -> tuple[bytes | str, str]:
+    try:
+        return _picture_data(path, os.stat(path).st_mtime_ns)
+    except (OSError, ValueError) as exc:
+        return path, str(exc)
+
+
+def _picture_stage(shell) -> ft.Control:
+    """A still picture: scroll to zoom, drag to move."""
+    state = shell.viewer.state
+    data, _details = _picture(state.path)
+    return ft.Container(
+        expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE, **_backdrop(shell, state.backdrop),
+        content=ft.InteractiveViewer(key=state.path, expand=True, min_scale=0.2, max_scale=20, content=ft.Image(
+            src=data, fit=ft.BoxFit.CONTAIN, expand=True,
+            error_content=message(shell, AppIcon.NO_PICTURE, tr("Could not read the picture", "无法读取图片", "画像を読み取れません")))))
+
+
+def _picture_controls(shell) -> ft.Control:
+    store, run = shell.viewer, shell.page.run_task
+    state = store.state
+    several = len(state.items) > 1
+    return ft.Container(
+        bgcolor=palette_for(shell.page).surface, padding=ft.Padding.symmetric(horizontal=Space.MD, vertical=Space.SM),
+        content=ft.Row(height=Size.ROW_DESKTOP, alignment=ft.MainAxisAlignment.CENTER, controls=[
+            ft.IconButton(icon=AppIcon.PREVIOUS, disabled=not several, tooltip=tr("Previous", "上一个", "前へ"),
+                          on_click=lambda _e: run(store.step, -1)),
+            note(shell, _picture(state.path)[1]),
+            ft.IconButton(icon=AppIcon.NEXT, disabled=not several, tooltip=tr("Next", "下一个", "次へ"),
+                          on_click=lambda _e: run(store.step, 1)),
+            _backdrop_menu(shell),
+            ft.IconButton(icon=AppIcon.REVEAL, tooltip=tr("Show in the file manager", "在文件管理器中显示", "ファイルマネージャーで表示"),
+                          on_click=lambda _e: run(shell.reveal, state.path))]))
+
+
+def _backdrop_menu(shell) -> ft.Control:
+    store = shell.viewer
+    return ft.PopupMenuButton(
+        icon=AppIcon.BACKDROP, tooltip=tr("Background", "背景", "背景"),
+        items=[ft.PopupMenuItem(content=_backdrop_label(b), checked=b == store.state.backdrop,
+                                on_click=lambda _e, b=b: store.set_backdrop(b)) for b in BACKDROPS])
+
+
 def _controls(shell) -> ft.Control:
     store = shell.viewer
     state = store.state
@@ -110,10 +167,6 @@ def _controls(shell) -> ft.Control:
         content=ft.Container(padding=Space.SM, content=ft.Text(f"{state.speed:g}×", style=text_style(TYPE.label))),
         items=[ft.PopupMenuItem(content=f"{s:g}×", checked=s == state.speed,
                                 on_click=lambda _e, s=s: store.set_speed(s)) for s in SPEEDS])
-    backdrop = ft.PopupMenuButton(
-        icon=AppIcon.BACKDROP, tooltip=tr("Background", "背景", "背景"),
-        items=[ft.PopupMenuItem(content=_backdrop_label(b), checked=b == state.backdrop,
-                                on_click=lambda _e, b=b: store.set_backdrop(b)) for b in BACKDROPS])
     playing = not state.paused and not off
     buttons = [
         button(StateIcon.PLAY_PAUSE.pick(playing), tr("Play or pause", "播放 / 暂停", "再生 / 一時停止"), store.toggle_play),
@@ -126,12 +179,17 @@ def _controls(shell) -> ft.Control:
         button(AppIcon.FIT, tr("Fit (double-click)", "复位（双击画面）", "全体表示（ダブルクリック）"), store.fit),
         ft.VerticalDivider(width=Space.LG),
         button(AppIcon.MIRROR, tr("Mirror", "左右翻转", "左右反転"), store.toggle_mirror, on=state.mirrored),
-        backdrop,
+        _backdrop_menu(shell),
         button(AppIcon.CAPTURE, tr("Save picture", "保存截图", "画像を保存"),
                lambda: shell.page.run_task(shell.save_picture)),
+        button(AppIcon.EXPORT, tr("Export animation", "导出动画", "アニメーションを書き出す"), lambda: show_export(shell),
+               disabled=off or state.exporting is not None),
     ]
+    if state.exporting is not None:
+        buttons += [ft.ProgressRing(value=state.exporting, width=Size.ICON, height=Size.ICON),
+                    button(AppIcon.REMOVE, tr("Cancel the export", "取消导出", "書き出しを中止"), store.cancel_export)]
     if state.kind == LIVE2D:
-        buttons.insert(-2, button(StateIcon.FOLLOW.pick(state.follow), tr("Look at the pointer", "视线跟随", "視線追従"),
+        buttons.insert(10, button(StateIcon.FOLLOW.pick(state.follow), tr("Look at the pointer", "视线跟随", "視線追従"),
                                   store.toggle_follow, on=state.follow))
     # Its height is taken from the start: the picture is rendered in the size the stage has before it plays.
     parts: list[ft.Control] = [
@@ -182,17 +240,52 @@ def _look(shell) -> ft.Control:
     return ft.Column(expand=True, spacing=Space.SM, scroll=ft.ScrollMode.AUTO, controls=parts)
 
 
+def _contents(shell) -> ft.Control:
+    """The other models and pictures of the opened folder, package or archive."""
+    store, run = shell.viewer, shell.page.run_task
+    state = store.state
+    palette = palette_for(shell.page)
+
+    def row(item) -> ft.Control:
+        on = str(item.path) == state.path
+        return ft.Container(
+            key=f"item:{item.path}", height=Size.ROW_DESKTOP, border_radius=Radius.CONTROL, ink=True, tooltip=item.name,
+            padding=ft.Padding.symmetric(horizontal=Space.MD), bgcolor=palette.primary_container if on else None,
+            on_click=lambda _e: run(store.show, item),
+            content=ft.Row(controls=[
+                ft.Icon(AppIcon.PICTURE if item.kind == IMAGE else AppIcon.MODEL, size=Size.ICON_SM),
+                ft.Text(item.name, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, style=text_style(
+                    TYPE.body, color=palette.on_primary_container if on else palette.on_surface))]))
+
+    parts: list[ft.Control] = [ft.ListView(expand=True, spacing=Space.XXS, controls=[row(i) for i in state.items])]
+    if state.temporary:
+        parts.insert(0, ft.OutlinedButton(tr("Save the contents…", "保存全部内容…", "内容を保存…"), icon=AppIcon.SAVE,
+                                          on_click=lambda _e: run(shell.save_source)))
+    return ft.Column(expand=True, spacing=Space.SM, controls=parts)
+
+
 def _inspector(shell, width: float | None) -> ft.Control:
     store = shell.viewer
     state = store.state
     palette = palette_for(shell.page)
     body: ft.Control = ft.Container()
-    if store.panels is not None and state.phase == READY:
+    model = state.kind != IMAGE
+    several = len(state.items) > 1 or state.temporary
+    tab = "contents" if not model or (state.tab == "contents" and several) else \
+        "actions" if state.tab == "contents" else state.tab
+    if tab == "contents":
+        body = _contents(shell)
+    elif store.panels is not None and state.phase == READY:
         body = {"actions": lambda: _action_list(shell), "look": lambda: _look(shell),
-                "structure": lambda: store.panels.structure}[state.tab]()
+                "structure": lambda: store.panels.structure}[tab]()
 
     def choose(event: ft.Event) -> None:
         state.tab = next(iter(event.control.selected), "actions")
+
+    tabs = [("actions", tr("Motions", "动作", "動作")), ("look", tr("Look", "外观", "外観")),
+            ("structure", tr("Parts", "结构", "構造"))] if model else []
+    if several or not model:
+        tabs.append(("contents", tr("Files", "内容", "内容")))
 
     version = f" {state.version}" if state.version else ""
     header = [
@@ -207,12 +300,13 @@ def _inspector(shell, width: float | None) -> ft.Control:
     return ft.Container(width=width, expand=width is None, bgcolor=palette.surface,
                         padding=ft.Padding.only(left=Space.SM, right=Space.LG, top=Space.LG, bottom=Space.MD),
                         content=ft.Column(expand=True, spacing=Space.MD, controls=[
-                            ft.Column(tight=True, spacing=Space.XXS, controls=header),
+                            ft.Row(vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+                                ft.Column(tight=True, expand=True, spacing=Space.XXS, controls=header),
+                                ft.IconButton(icon=AppIcon.OPEN_FILE, tooltip=tr("Open file", "打开文件", "ファイルを開く"),
+                                              on_click=lambda _e: shell.page.run_task(shell.pick_model))]),
                             ft.SegmentedButton(
-                                selected=[state.tab], show_selected_icon=False, on_change=choose,
-                                segments=[ft.Segment(value="actions", label=tr("Motions", "动作", "動作")),
-                                          ft.Segment(value="look", label=tr("Look", "外观", "外観")),
-                                          ft.Segment(value="structure", label=tr("Parts", "结构", "構造"))]),
+                                selected=[tab], show_selected_icon=False, on_change=choose, visible=len(tabs) > 1,
+                                segments=[ft.Segment(value=v, label=label) for v, label in tabs]),
                             ft.Container(expand=True, content=body),
                         ]))
 
@@ -228,9 +322,11 @@ def ViewerPage():
     if state.phase == EMPTY:
         return message(
             shell, AppIcon.MODEL, tr("Nothing open", "尚未打开模型", "モデルが開かれていません"),
-            tr("Pick a model in the library or open a file.", "在资源库里选择模型，或直接打开文件。",
-               "ライブラリから選ぶか、ファイルを開いてください。"),
-            actions=[ft.FilledButton(tr("Open file", "打开文件", "ファイルを開く"), icon=AppIcon.OPEN_FILE,
+            tr("Pick a model in the library, or open a model, picture, LPK/WPK package, archive or folder.",
+               "在资源库里选择模型，或打开模型、图片、LPK/WPK 资源包、压缩包、文件夹。",
+               "ライブラリから選ぶか、モデル・画像・LPK/WPK・アーカイブ・フォルダーを開いてください。"),
+            actions=[ft.OutlinedButton(tr("Open folder", "打开文件夹", "フォルダーを開く"), icon=AppIcon.FOLDER,
+                                       on_click=lambda _e: run(shell.open_folder)), ft.FilledButton(tr("Open file", "打开文件", "ファイルを開く"), icon=AppIcon.OPEN_FILE,
                                      on_click=lambda _e: run(shell.pick_model))])
     if state.phase == FAILED:
         actions: list[ft.Control] = [ft.OutlinedButton(tr("Try again", "重试", "再試行"), icon=AppIcon.RESCAN,
@@ -248,7 +344,9 @@ def ViewerPage():
         dragged.current = view.inspector_width(dragged.current - dx)
         set_width(dragged.current)
 
-    stage = ft.Column(expand=True, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[_stage(shell), _controls(shell)])
+    stage = ft.Column(expand=True, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=
+                      [_picture_stage(shell), _picture_controls(shell)] if state.kind == IMAGE and state.phase == READY else
+                      [_stage(shell), _controls(shell)])
     if not view.side_panel:
         return ft.Column(expand=True, spacing=0, controls=[
             ft.Container(expand=3, content=stage), ft.Container(expand=2, content=_inspector(shell, None))])

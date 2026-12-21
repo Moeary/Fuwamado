@@ -159,6 +159,10 @@ class Radius:
     FULL = 999
 
 
+# What a picture or animation is laid on: content the user chooses, the same in both themes.
+PICTURE_GROUNDS = {"white": "#FFFFFF", "black": "#000000", "green": "#00B140"}
+
+
 class Size:
     """Fixed component sizes (logical pixels)."""
 

@@ -5,7 +5,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from ..core.models import LIVE2D, LibraryEntry
+from ..core.models import IMAGE, LIVE2D, LibraryEntry
 from ..i18n import tr
 
 ALL = "all"
@@ -56,4 +56,4 @@ def sort_label(sort: str) -> str:
 def kind_label(kind: str) -> str:
     if kind == ALL:
         return tr("All", "全部", "すべて")
-    return "Live2D" if kind == LIVE2D else "Spine"
+    return {LIVE2D: "Live2D", IMAGE: tr("Picture", "图片", "画像")}.get(kind, "Spine")

@@ -8,16 +8,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 import flet as ft
 import flet_anim as anim
 
+from ...bootstrap import temp_dir
 from ...config import app_config
+from ...core import animation_render
 from ...core.loading import load_model
-from ...core.models import LIVE2D, SPINE
+from ...core.models import IMAGE, LIVE2D, SPINE
 from ...core.runtimes import LICENSE_REQUIRED
+from ...core.sources import Item, Source, SourceError, open_source
 from ...i18n import current_language, tr
 from ...presentation.viewport import Stage, Viewport
 
@@ -52,6 +56,10 @@ class ViewerState:
     zoom: int = 100  # percent, for the label
     stretch: float = 1.0  # enlarges the picture after the stage grew; a player cannot change its size
     problems: tuple[str, ...] = ()
+    items: tuple[Item, ...] = ()  # what the opened package, archive or folder holds
+    source: str = ""  # its path
+    temporary: bool = False  # the items are in a disposable folder
+    exporting: float | None = None  # the animation export, 0–1
 
 
 @dataclass
@@ -74,16 +82,73 @@ class ViewerStore:
         self._stage_size: tuple[float, float] | None = None
         self._stage_known = asyncio.Event()
         self._generation = 0
+        self._source: Source | None = None
+        self._cancel_export = False
 
     # ── opening ──────────────────────────────────────────────────────────────
 
-    async def open(self, path: str | Path) -> None:
+    async def open_source(self, path: str | Path) -> None:
+        """Show a model, picture, folder, package or archive; the first thing in it is shown."""
+        self._generation += 1
+        generation = self._generation
+        self._drop_player()
+        state = self.state
+        state.phase, state.path, state.name, state.kind, state.error = LOADING, str(path), Path(path).name, "", ""
+        state.needs_live2d = False
+        state.items = ()
+        try:
+            source = await asyncio.to_thread(open_source, path, temp_dir())
+        except Exception as exc:
+            if not isinstance(exc, (SourceError, OSError)):
+                _log.exception("Could not open %s", path)
+            if generation == self._generation:
+                state.error, state.phase = str(exc) or type(exc).__name__, FAILED
+            return
+        if generation != self._generation:
+            await asyncio.to_thread(source.dispose)
+            return
+        old, self._source = self._source, source
+        state.items, state.source, state.temporary = source.items, str(source.path), source.temporary
+        first = next((i for i in source.items if i.path == source.path), source.items[0])
+        await self.show(first)
+        if old is not None:
+            await asyncio.to_thread(old.dispose)
+
+    async def show(self, item: Item) -> None:
+        if item.kind != IMAGE:
+            await self.open(item.path, item.name)
+            return
+        self._generation += 1
+        self._drop_player()
+        state = self.state
+        state.path, state.name, state.kind, state.version, state.error = str(item.path), item.name, IMAGE, "", ""
+        state.problems, state.actions, state.skins = (), (), ()
+        state.phase = READY
+
+    async def step(self, offset: int) -> None:
+        """The next or previous thing in the source."""
+        items = self.state.items
+        index = next((n for n, i in enumerate(items) if str(i.path) == self.state.path), None)
+        if index is not None and len(items) > 1:
+            await self.show(items[(index + offset) % len(items)])
+
+    async def save_source(self, folder: Path) -> Path:
+        """Copy what a package or archive holds to a folder that stays."""
+        target = folder / animation_render.safe_name(Path(self.state.source).stem)
+        number = 1
+        while target.exists():
+            number += 1
+            target = folder / f"{animation_render.safe_name(Path(self.state.source).stem)} {number}"
+        await asyncio.to_thread(shutil.copytree, self._source.root, target)
+        return target
+
+    async def open(self, path: str | Path, name: str = "") -> None:
         """Show a model. Opening another one meanwhile wins."""
         self._generation += 1
         generation = self._generation
         self._drop_player()
         state = self.state
-        state.phase, state.path, state.name = LOADING, str(path), Path(path).stem
+        state.phase, state.path, state.name = LOADING, str(path), name or Path(path).stem
         state.kind = state.version = state.error = ""
         state.needs_live2d = False
         state.actions, state.skins, state.problems = (), (), ()
@@ -97,7 +162,7 @@ class ViewerStore:
             model, report = await asyncio.to_thread(load)
             if generation != self._generation:
                 return
-            state.name, state.kind, state.version = model.name, model.kind, model.family or ""
+            state.name, state.kind, state.version = name or model.name, model.kind, model.family or ""
             runtime = report.runtime
             if runtime is not None and not runtime.ready:
                 state.needs_live2d = model.kind == LIVE2D
@@ -190,7 +255,8 @@ class ViewerStore:
         first_time = state.phase == LOADING
         state.phase = READY
         if first_time:
-            self.shell.page.run_task(self.shell.library.opened, state.path)
+            if not state.temporary:
+                self.shell.page.run_task(self.shell.library.opened, state.path)
 
     def _failed(self, event: anim.AnimationEvent, generation: int) -> None:
         if generation != self._generation:
@@ -202,8 +268,11 @@ class ViewerStore:
             self.shell.notify("error", tr("Playback problem", "播放出错", "再生エラー"), str(event.data))
 
     async def reopen(self) -> None:
-        if self.state.path:
-            await self.open(self.state.path)
+        state = self.state
+        if state.phase == FAILED and not state.kind and not state.items and state.path:
+            await self.open_source(state.path)  # the package itself did not open
+        elif state.path and state.kind != IMAGE:
+            await self.open(state.path, state.name)
 
     # ── playback ─────────────────────────────────────────────────────────────
 
@@ -293,7 +362,32 @@ class ViewerStore:
         image = await self.player.capture()
         await asyncio.to_thread(image.save, target, "PNG")
 
+    # ── animation export ─────────────────────────────────────────────────────
+
+    async def export(self, target: Path, options: animation_render.ExportOptions, *, keep_view: bool) -> Path | None:
+        """None when it was cancelled."""
+        self._cancel_export = False
+        self.state.exporting = 0.0
+
+        def progress(part: float) -> None:
+            if self.state.exporting is not None and (part - self.state.exporting >= 0.01 or part >= 1):
+                self.state.exporting = part
+
+        try:
+            return await animation_render.export(self.player, target, options, keep_view=keep_view, progress=progress,
+                                                 cancelled=lambda: self._cancel_export)
+        except InterruptedError:
+            return None
+        finally:
+            self.state.exporting = None
+
+    def cancel_export(self) -> None:
+        self._cancel_export = True
+
     async def close(self) -> anim.Spine | anim.Live2D | None:
         """Stop following events; the caller ends the returned player with the window."""
         self._generation += 1
+        self._cancel_export = True
+        if self._source is not None:
+            await asyncio.to_thread(self._source.dispose)
         return self.player
