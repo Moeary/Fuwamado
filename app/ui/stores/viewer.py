@@ -15,6 +15,7 @@ import flet as ft
 import flet_anim as anim
 
 from ...config import app_config
+from ...core.loading import load_model
 from ...core.models import LIVE2D, SPINE
 from ...core.runtimes import LICENSE_REQUIRED
 from ...i18n import current_language, tr
@@ -89,7 +90,7 @@ class ViewerStore:
         state.action = None
 
         def load():
-            model = anim.Model.load(path)
+            model = load_model(path)
             return model, model.validate(check_runtime=True)
 
         try:

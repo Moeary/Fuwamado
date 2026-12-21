@@ -33,6 +33,21 @@ DEFAULTS: dict[str, Any] = {
     "backdrop": "theme",
     "inspector_width": 320,
     "export_dir": "",
+    # app/studio: results and optional programs; empty means the default place or an automatic search
+    "output_root": "",
+    "textures_only": False,
+    "convert_after_extract": False,
+    "convert_target": "3.8.75",
+    "convert_format": "json",
+    "convert_project": False,
+    "steam_path": "",
+    "tool_archive": "",
+    "tool_assetstudio": "",
+    "tool_cubism_core": "",
+    "tool_ffmpeg": "",
+    "tool_photoshop": "",
+    "tool_spine_editor": "",
+    "tool_image_viewer": "",
 }
 # Values a key may hold; anything else falls back to the default.
 CHOICES: dict[str, tuple] = {
@@ -42,6 +57,7 @@ CHOICES: dict[str, tuple] = {
     "render_fps": RENDER_FPS,
     "render_scale": RENDER_SCALES,
     "backdrop": BACKDROPS,
+    "convert_format": ("json", "skel"),
 }
 
 

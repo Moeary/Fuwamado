@@ -1,9 +1,10 @@
 """Render the Lumi sample with the real Spine runtime, off screen."""
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
 
-from isolation import isolate
+from isolation import ROOT, isolate
 
 isolate()
 
@@ -12,6 +13,7 @@ from PIL import Image
 
 from app.core import scanner, thumbnails
 from app.core.library import Library
+from app.core.loading import load_model
 
 
 def sample() -> Path | None:
@@ -37,6 +39,29 @@ class SpineTest(unittest.IsolatedAsyncioTestCase):
             with Image.open(target) as image:
                 self.assertEqual(image.size, (thumbnails.WIDTH, thumbnails.HEIGHT))
                 self.assertIsNotNone(image.getchannel("A").getbbox(), "the picture is empty")
+
+MODELS = ROOT / ".models"
+
+
+@unittest.skipUnless(MODELS.is_dir(), "run `pixi run models` first")
+class PublicModelsTest(unittest.IsolatedAsyncioTestCase):
+    """The official samples: every Spine version and Live2D."""
+
+    async def draw(self, path):
+        frame = await (await asyncio.to_thread(load_model, path)).preview(width=200, height=200, timeout=40)
+        self.assertTrue(any(frame.pixels), f"{path} is empty")
+
+    async def test_spine(self):
+        for path in sorted(MODELS.glob("spine/*/*/*-pro.*")):
+            if path.suffix in (".json", ".skel") and anim.available("spine", family=path.parts[-3]):
+                with self.subTest(path=str(path.relative_to(MODELS))):
+                    await self.draw(path)
+
+    @unittest.skipUnless(anim.available("live2d"), "the Live2D runtime is not installed")
+    async def test_live2d(self):
+        for path in sorted(MODELS.glob("live2d/*/*.model3.json")):
+            with self.subTest(path=path.name):
+                await self.draw(path)
 
 
 if __name__ == "__main__":

@@ -20,3 +20,6 @@ tmp/
 
 # local notes
 plan.md
+
+# public sample models (pixi run models), each under its own license
+.models/

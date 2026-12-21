@@ -13,8 +13,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-import flet_anim as anim
-
+from .loading import load_model
 from .models import LibraryEntry
 
 _log = logging.getLogger(__name__)
@@ -30,7 +29,7 @@ def cache_file(folder: Path, entry: LibraryEntry) -> Path:
 
 
 async def render(entry: LibraryEntry, target: Path) -> None:
-    model = await asyncio.to_thread(anim.Model.load, entry.path)
+    model = await asyncio.to_thread(load_model, entry.path)
     frame = await model.preview(width=WIDTH, height=HEIGHT, timeout=TIMEOUT)
 
     def save() -> None:
