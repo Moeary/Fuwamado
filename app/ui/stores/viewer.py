@@ -218,6 +218,8 @@ class ViewerStore(StageStore):
         first_time = state.phase == LOADING
         state.phase = READY
         if first_time:
+            if state.kind == LIVE2D and state.actions and state.action is None:  # Spine starts with a motion by itself
+                self.play_action(next((a.index for a in state.actions if "idle" in a.label.casefold()), state.actions[0].index))
             if not state.temporary:
                 self.shell.page.run_task(self.shell.library.opened, state.path)
 

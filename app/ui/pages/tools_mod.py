@@ -14,6 +14,8 @@ from ..stores.app_state import use_shell
 from ..theme import text_style
 from ..tokens import TYPE, Space
 
+WIDE = 1200  # below it the buttons get a line of their own
+
 
 def _skin(shell, model: dict, index: int, count: int) -> ft.Control:
     store, tooling, run = shell.tools.mod, shell.tooling, shell.page.run_task
@@ -27,20 +29,23 @@ def _skin(shell, model: dict, index: int, count: int) -> ft.Control:
     if model.get("warnings"):
         marks.append(badge(shell, tr("Notes", "提示", "注意"), "warning", "\n".join(model["warnings"])))
     model_id = model["id"]
+    actions = ft.Row(spacing=0, tight=True, controls=[
+        ft.IconButton(icon=AppIcon.MODEL, tooltip=tr("Preview", "预览此皮肤", "プレビュー"), disabled=busy, on_click=lambda _e: run(tooling.preview_mod, model_id)),
+        ft.IconButton(icon=AppIcon.MAPPING, tooltip=tr("Which picture replaces which texture", "贴图映射", "テクスチャの割り当て"), disabled=busy or main,
+                      on_click=lambda _e: tooling.map_mod_model(model)),
+        ft.IconButton(icon=AppIcon.UP, tooltip=tr("Earlier", "上移", "上へ"), disabled=busy or main, on_click=lambda _e: run(tooling.move_mod_model, model_id, index - 1)),
+        ft.IconButton(icon=AppIcon.DOWN, tooltip=tr("Later", "下移", "下へ"), disabled=busy or index == count - 1,
+                      on_click=lambda _e: run(tooling.move_mod_model, model_id, index + 1)),
+        ft.IconButton(icon=AppIcon.REMOVE, tooltip=tr("Remove", "移除", "外す"), disabled=busy, on_click=lambda _e: tooling.remove_mod_model(model_id))])
+    name = text_input(shell, tr("Skin name", "皮肤名称", "スキン名"), model["skin_name"], key=f"{model_id}:{model['skin_name']}", disabled=busy, expand=True,
+                      on_commit=lambda v: shell.try_now(tr("Could not rename", "重命名失败", "名前を変更できません"), store.rename_skin, model_id, v))
+    about = ft.Row(spacing=Space.SM, controls=[*marks, ft.Container(expand=True, tooltip=model.get("source_path") or None, content=note(
+        shell, f"{details}  ·  {model.get('source_path', '')}", lines=1))])
+    wide = shell.state.layout.width >= WIDE
     return ft.Row(key=model_id, spacing=Space.MD, controls=[
         thumbnail(shell, textures[0], 72) if textures else ft.Icon(AppIcon.NO_PICTURE),
         ft.Column(expand=True, tight=True, spacing=Space.XS, controls=[
-            text_input(shell, tr("Skin name", "皮肤名称", "スキン名"), model["skin_name"], key=f"{model_id}:{model['skin_name']}", disabled=busy,
-                       on_commit=lambda v: shell.try_now(tr("Could not rename", "重命名失败", "名前を変更できません"), store.rename_skin, model_id, v)),
-            ft.Row(spacing=Space.SM, controls=[*marks, ft.Container(expand=True, tooltip=model.get("source_path") or None, content=note(shell, f"{details}  ·  {model.get('source_path', '')}", lines=1))])]),
-        ft.Row(spacing=0, tight=True, controls=[
-            ft.IconButton(icon=AppIcon.MODEL, tooltip=tr("Preview", "预览此皮肤", "プレビュー"), disabled=busy, on_click=lambda _e: run(tooling.preview_mod, model_id)),
-            ft.IconButton(icon=AppIcon.MAPPING, tooltip=tr("Which picture replaces which texture", "贴图映射", "テクスチャの割り当て"), disabled=busy or main,
-                          on_click=lambda _e: tooling.map_mod_model(model)),
-            ft.IconButton(icon=AppIcon.UP, tooltip=tr("Earlier", "上移", "上へ"), disabled=busy or main, on_click=lambda _e: run(tooling.move_mod_model, model_id, index - 1)),
-            ft.IconButton(icon=AppIcon.DOWN, tooltip=tr("Later", "下移", "下へ"), disabled=busy or index == count - 1,
-                          on_click=lambda _e: run(tooling.move_mod_model, model_id, index + 1)),
-            ft.IconButton(icon=AppIcon.REMOVE, tooltip=tr("Remove", "移除", "外す"), disabled=busy, on_click=lambda _e: tooling.remove_mod_model(model_id))])])
+            ft.Row(controls=[name, *([actions] if wide else [])]), about, *([] if wide else [actions])])])
 
 
 def _projects(shell) -> ft.Control:
