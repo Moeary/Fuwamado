@@ -5,10 +5,11 @@ from ..i18n import tr
 
 LIBRARY = "library"
 VIEWER = "viewer"
+EDITOR = "editor"
 EXTRACT = "extract"
 SETTINGS = "settings"
 
-PRIMARY = (LIBRARY, VIEWER, EXTRACT)
+PRIMARY = (LIBRARY, VIEWER, EDITOR, EXTRACT)
 FOOT = (SETTINGS,)
 DESTINATIONS = PRIMARY + FOOT
 
@@ -23,6 +24,7 @@ def label(destination: str) -> str:
     return {
         LIBRARY: tr("Library", "资源库", "ライブラリ"),
         VIEWER: tr("Preview", "预览", "プレビュー"),
+        EDITOR: tr("Edit", "编辑", "編集"),
         EXTRACT: tr("Extract", "解包", "展開"),
         SETTINGS: tr("Settings", "设置", "設定"),
     }[destination]

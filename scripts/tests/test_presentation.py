@@ -7,6 +7,7 @@ from isolation import ROOT, isolate
 isolate()
 
 from app.core.models import LibraryEntry
+from app.presentation import curves, playback, shortcuts
 from app.presentation.library_view import Query, apply
 from app.presentation.viewport import ZOOM_MAX, Stage, Viewport
 from app.ui import routes, tokens
@@ -79,6 +80,50 @@ class ShellRulesTest(unittest.TestCase):
                 self.assertGreaterEqual(tokens.contrast_ratio(fg, bg), 4.5, (mode, fg, bg))
 
 
+class CurvesTest(unittest.TestCase):
+    FRAMES = [{"time": 0.0, "value": 0.0, "interpolation": "bezier"}, {"time": 1.0, "value": 5.0, "interpolation": "stepped"},
+              {"time": 2.0, "value": -5.0, "interpolation": "linear"}]
+
+    def test_values(self):
+        at = [curves.value_at(self.FRAMES, "value", t) for t in (-1, 0, 0.5, 1, 1.9, 2, 9)]
+        self.assertEqual([round(v, 3) for v in at], [0, 0, 2.5, 5, 5, -5, -5])
+        self.assertIsNone(curves.value_at([], "value", 0))
+
+    def test_keys(self):
+        frames, index = curves.put(self.FRAMES, 1.5, {"value": 1.0})
+        self.assertEqual((index, frames[2]["interpolation"]), (2, "stepped"))
+        frames, index = curves.put(self.FRAMES, 1.0, {"value": 1.0})
+        self.assertEqual((index, len(frames), frames[1]["value"]), (1, 3, 1.0))
+        self.assertEqual(self.FRAMES[1]["value"], 5.0)  # what was passed stays
+        moved = curves.move(self.FRAMES, 1, time=9.0, values={"value": 99.0}, duration=3.0, limits=(-10, 10))
+        self.assertTrue(1.9 < moved[1]["time"] < 2.0)
+        self.assertEqual(moved[1]["value"], 10)
+        self.assertEqual(len(curves.remove(self.FRAMES, 0)), 2)
+
+    def test_handles(self):
+        frames = curves.move_handle(self.FRAMES, 0, "value", 0, 0.9, 5.0)
+        self.assertEqual(frames[0]["bezier"]["value"], [0.75, 1.0, 0.75, 1.0])  # never past the second one
+        flat = curves.interpolate([{"time": 0.0, "value": 1.0}, {"time": 1.0, "value": 1.0}], 0, curves.BEZIER)
+        flat = curves.move_handle(flat, 0, "value", 0, 0.2, 3.0)
+        self.assertEqual(curves.handles(flat[0], flat[1], "value")[0], (0.2, 3.0))
+
+    def test_playhead(self):
+        self.assertEqual(playback.advance(1.9, 0.2, 0.0, 2.0, False), (2.0, False))
+        time, going = playback.advance(1.9, 0.2, 1.0, 2.0, True)
+        self.assertAlmostEqual(time, 1.1)
+        self.assertTrue(going)
+        self.assertEqual(playback.clip((3.0, 9.0), 2.0), (0.0, 2.0))
+
+    def test_shortcuts(self):
+        self.assertEqual(shortcuts.spell("Z", shift=True, meta=True, platform="darwin"), "Mod+Shift+Z")
+        self.assertEqual(shortcuts.spell("Z", meta=True, platform="win32"), "Z")
+        self.assertEqual(shortcuts.find("Mod+Shift+Z", {}), "redo")
+        self.assertEqual(shortcuts.find("K", {"add_key": ""}), "")
+        self.assertEqual(shortcuts.conflicts({}), set())
+        self.assertEqual(shortcuts.conflicts({"redo": "Mod+Z"}), {"undo", "redo"})
+        self.assertEqual(shortcuts.pretty("Mod+Shift+Z", "darwin"), "⇧⌘Z")
+
+
 class ArchitectureTest(unittest.TestCase):
     """core ← presentation ← ui, icons and colors in one place."""
 
@@ -95,7 +140,7 @@ class ArchitectureTest(unittest.TestCase):
         for path, text in self.files("ui"):
             if path.name != "icons.py":
                 self.assertNotIn("ft.Icons.", text, path)
-            if path.name not in ("tokens.py", "viewer.py"):  # the viewer's backdrops are picture content
+            if path.name != "tokens.py":
                 self.assertIsNone(re.search(r'"#[0-9A-Fa-f]{6,8}"', text), path)
 
 

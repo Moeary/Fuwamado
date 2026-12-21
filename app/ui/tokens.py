@@ -161,6 +161,7 @@ class Radius:
 
 # What a picture or animation is laid on: content the user chooses, the same in both themes.
 PICTURE_GROUNDS = {"white": "#FFFFFF", "black": "#000000", "green": "#00B140"}
+CHECKER = ("#FFFFFF", "#D5D8DC")  # the usual picture of transparency
 
 
 class Size:

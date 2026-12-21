@@ -5,6 +5,7 @@ import flet as ft
 
 from . import routes
 from .components.navigation import build_rail
+from .pages.editor import EditorPage
 from .pages.extract import ExtractPage
 from .pages.library import LibraryPage
 from .pages.settings import SettingsPage
@@ -12,8 +13,8 @@ from .pages.viewer import ViewerPage
 from .shell import Shell
 from .stores.app_state import ShellContext, register_shell
 
-PAGES = {routes.LIBRARY: LibraryPage, routes.VIEWER: ViewerPage, routes.EXTRACT: ExtractPage,
-         routes.SETTINGS: SettingsPage}
+PAGES = {routes.LIBRARY: LibraryPage, routes.VIEWER: ViewerPage, routes.EDITOR: EditorPage,
+         routes.EXTRACT: ExtractPage, routes.SETTINGS: SettingsPage}
 
 
 @ft.component
@@ -37,6 +38,7 @@ def mount(page: ft.Page, *, size: tuple[float, float], theme_override: str = "",
     register_shell(shell)
     page.on_resize = shell.on_resize
     page.on_platform_brightness_change = shell.sync_brightness
+    page.on_keyboard_event = shell.editing.on_key
     shell.apply_theme()
     page.render(App, shell)
 

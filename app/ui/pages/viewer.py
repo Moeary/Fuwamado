@@ -2,60 +2,30 @@
 from __future__ import annotations
 
 import io
-import math
 import os
 from functools import cache
 
 import flet as ft
 from PIL import Image
 
-from ...config import BACKDROPS, app_config
+from ...config import app_config
 from ...core.models import IMAGE, LIVE2D
 from ...i18n import tr
 from ...presentation.library_view import kind_label
-from ...presentation.viewport import STEP
 from ..components.export_dialog import show_export
 from ..components.form import note
 from ..components.page_frame import message
 from ..components.split_handle import SplitHandle
+from ..components.stage import backdrop, backdrop_menu, player_layer, scroll_zoom, zoom_buttons
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
 from ..stores.viewer import EMPTY, FAILED, LOADING, READY
 from ..theme import palette_for, text_style
-from ..tokens import PICTURE_GROUNDS, TYPE, Radius, Size, Space
+from ..tokens import TYPE, Radius, Size, Space
 
 SPEEDS = (0.25, 0.5, 1.0, 1.5, 2.0)
-WHEEL = 0.0015  # zoom per logical pixel scrolled
-CHECKER = ("#FFFFFF", "#D5D8DC")  # the usual picture of transparency, the same in both themes
-CHECK = 12  # logical pixels per square
 TIMELINE_HEIGHT = 24
-
-
-def _backdrop_label(name: str) -> str:
-    return {
-        "theme": tr("Theme", "跟随主题", "テーマ"),
-        "checker": tr("Checkerboard", "棋盘格", "市松模様"),
-        "black": tr("Black", "黑色", "黒"),
-        "white": tr("White", "白色", "白"),
-        "green": tr("Green screen", "绿幕", "グリーンバック"),
-    }[name]
-
-
-@cache
-def _checker_tile() -> bytes:
-    light, dark = CHECKER
-    tile = Image.new("RGB", (2 * CHECK, 2 * CHECK), light)
-    tile.paste(dark, (0, 0, CHECK, CHECK))
-    tile.paste(dark, (CHECK, CHECK, 2 * CHECK, 2 * CHECK))
-    data = io.BytesIO()
-    tile.save(data, "PNG")
-    return data.getvalue()
-
-
-def _backdrop(shell, name: str) -> dict:
-    if name == "checker":
-        return {"image": ft.DecorationImage(src=_checker_tile(), repeat=ft.ImageRepeat.REPEAT)}
-    return {"bgcolor": PICTURE_GROUNDS.get(name, palette_for(shell.page).lowest)}
+LONGEST = 60.0  # seconds offered for an animation that does not say its length
 
 
 # ── the stage ────────────────────────────────────────────────────────────────
@@ -69,26 +39,20 @@ def _stage(shell) -> ft.Control:
         if event.local_delta is not None:
             store.pan(event.local_delta.x, event.local_delta.y)
 
-    def on_scroll(event: ft.ScrollEvent) -> None:
-        at = event.local_position
-        store.zoom(math.exp(-event.scroll_delta.y * WHEEL), (at.x, at.y))
-
     layers: list[ft.Control] = []
     if store.player is not None and state.phase != FAILED:
-        # In a list: for a control kept across renders Flet 1.1.4 renews the parent only there, not in
-        # ``content``; with the old parent collected the player would lose its page and stop.
-        layers.append(ft.Stack([store.player], expand=True, alignment=ft.Alignment.CENTER, scale=state.stretch))
+        layers.append(player_layer(store))
     if state.phase == LOADING:
         layers.append(ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=ft.ProgressRing()))
     return ft.Container(
-        expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE, **_backdrop(shell, state.backdrop),
+        expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE, **backdrop(shell, state.backdrop),
         content=ft.GestureDetector(
             expand=True,
             drag_interval=16,
             hover_interval=33,
             on_size_change=lambda e: store.stage_resized(e.width, e.height),
             on_pan_update=on_pan,
-            on_scroll=on_scroll,
+            on_scroll=scroll_zoom(store),
             on_double_tap=lambda _e: store.fit(),
             on_hover=(lambda e: store.look_at(e.local_position.x, e.local_position.y))
             if state.kind == LIVE2D and state.follow else None,
@@ -121,7 +85,7 @@ def _picture_stage(shell) -> ft.Control:
     state = shell.viewer.state
     data, _details = _picture(state.path)
     return ft.Container(
-        expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE, **_backdrop(shell, state.backdrop),
+        expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE, **backdrop(shell, state.backdrop),
         content=ft.InteractiveViewer(key=state.path, expand=True, min_scale=0.2, max_scale=20, content=ft.Image(
             src=data, fit=ft.BoxFit.CONTAIN, expand=True,
             error_content=message(shell, AppIcon.NO_PICTURE, tr("Could not read the picture", "无法读取图片", "画像を読み取れません")))))
@@ -139,17 +103,9 @@ def _picture_controls(shell) -> ft.Control:
             note(shell, _picture(state.path)[1]),
             ft.IconButton(icon=AppIcon.NEXT, disabled=not several, tooltip=tr("Next", "下一个", "次へ"),
                           on_click=lambda _e: run(store.step, 1)),
-            _backdrop_menu(shell),
+            backdrop_menu(state, store.set_backdrop),
             ft.IconButton(icon=AppIcon.REVEAL, tooltip=tr("Show in the file manager", "在文件管理器中显示", "ファイルマネージャーで表示"),
                           on_click=lambda _e: run(shell.reveal, state.path))]))
-
-
-def _backdrop_menu(shell) -> ft.Control:
-    store = shell.viewer
-    return ft.PopupMenuButton(
-        icon=AppIcon.BACKDROP, tooltip=tr("Background", "背景", "背景"),
-        items=[ft.PopupMenuItem(content=_backdrop_label(b), checked=b == store.state.backdrop,
-                                on_click=lambda _e, b=b: store.set_backdrop(b)) for b in BACKDROPS])
 
 
 def _controls(shell) -> ft.Control:
@@ -173,16 +129,16 @@ def _controls(shell) -> ft.Control:
         button(AppIcon.REPLAY, tr("Start again", "重新播放", "最初から"), store.restart),
         speed,
         ft.VerticalDivider(width=Space.LG),
-        button(AppIcon.ZOOM_OUT, tr("Zoom out", "缩小", "縮小"), lambda: store.zoom(1 / STEP)),
-        ft.Text(f"{state.zoom}%", width=Size.TOUCH_TARGET, text_align=ft.TextAlign.CENTER, style=text_style(TYPE.meta)),
-        button(AppIcon.ZOOM_IN, tr("Zoom in", "放大", "拡大"), lambda: store.zoom(STEP)),
-        button(AppIcon.FIT, tr("Fit (double-click)", "复位（双击画面）", "全体表示（ダブルクリック）"), store.fit),
+        *zoom_buttons(store, disabled=off),
         ft.VerticalDivider(width=Space.LG),
         button(AppIcon.MIRROR, tr("Mirror", "左右翻转", "左右反転"), store.toggle_mirror, on=state.mirrored),
-        _backdrop_menu(shell),
+        backdrop_menu(state, store.set_backdrop),
         button(AppIcon.CAPTURE, tr("Save picture", "保存截图", "画像を保存"),
                lambda: shell.page.run_task(shell.save_picture)),
-        button(AppIcon.EXPORT, tr("Export animation", "导出动画", "アニメーションを書き出す"), lambda: show_export(shell),
+        button(AppIcon.EDIT, tr("Edit a copy", "编辑（副本）", "コピーを編集"),
+               lambda: shell.page.run_task(shell.editing.open, state.path)),
+        button(AppIcon.EXPORT, tr("Export animation", "导出动画", "アニメーションを書き出す"), lambda: show_export(
+            shell, store.player, shell.export_animation, end=min(store.player.duration or 0.0, LONGEST)),
                disabled=off or state.exporting is not None),
     ]
     if state.exporting is not None:

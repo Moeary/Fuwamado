@@ -54,3 +54,42 @@ def note(shell, text: str, *, lines: int | None = None, selectable: bool = False
     """Small secondary text."""
     return ft.Text(text, style=text_style(TYPE.meta, color=palette_for(shell.page).on_surface_variant),
                    max_lines=lines, overflow=ft.TextOverflow.ELLIPSIS if lines else None, selectable=selectable)
+
+
+def text_input(shell, label: str, value: str = "", on_commit=None, *, on_change=None, width: float | None = None,
+               expand: bool | None = None, key: str | None = None, prefix_icon=None, disabled: bool = False,
+               tooltip: str = "") -> ft.TextField:
+    """A dense field. The editor's single-key shortcuts rest while it has the focus."""
+    shown = {"text": value}
+
+    def commit(event: ft.Event) -> None:
+        text = event.control.value or ""
+        if on_commit is not None and text != shown["text"]:
+            shown["text"] = text
+            on_commit(text)
+
+    def leave(event: ft.Event) -> None:
+        shell.typing = False
+        commit(event)
+
+    return ft.TextField(
+        key=key, label=label, value=value, width=width, expand=expand, dense=True, prefix_icon=prefix_icon, disabled=disabled,
+        tooltip=tooltip or None, text_style=text_style(TYPE.body), content_padding=ft.Padding.symmetric(horizontal=Space.MD, vertical=Space.SM),
+        on_focus=lambda _e: setattr(shell, "typing", True), on_blur=leave, on_submit=commit,
+        on_change=(lambda e: on_change(e.control.value or "")) if on_change else None)
+
+
+def number_input(shell, label: str, value: float | None, on_commit, *, width: float = 90, digits: int = 3,
+                 disabled: bool = False, tooltip: str = "") -> ft.TextField:
+    """``on_commit(number)``; text that is no number puts the old value back."""
+    text = "" if value is None else f"{round(value, digits):g}"
+
+    def commit(entered: str) -> None:
+        try:
+            on_commit(float(entered))
+        except ValueError:
+            field.value = text
+            field.update()
+
+    field = text_input(shell, label, text, commit, width=width, key=f"{label}:{text}", disabled=disabled, tooltip=tooltip)
+    return field

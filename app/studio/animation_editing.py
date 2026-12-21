@@ -241,7 +241,10 @@ def _motion_meta(data: dict[str, Any]) -> None:
         seen.add(key)
         frames, segments, points, _ = _segment_frames(curve.get("Segments"))
         if frames[-1]["time"] > duration:
-            raise AnimationEditingError("Cubism keyframes exceed motion duration.")
+            # The Cubism editor writes the duration with two decimals: 4.433 becomes 4.43.
+            if frames[-1]["time"] - duration > 0.01:
+                raise AnimationEditingError("Cubism keyframes exceed motion duration.")
+            data["Meta"]["Duration"] = duration = frames[-1]["time"]
         segment_count += segments
         point_count += points
     events = data.get("UserData", [])

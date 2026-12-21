@@ -19,10 +19,12 @@ from ..core.animation_render import safe_name
 from ..i18n import current_language, tr
 from ..studio.animation_export import SUFFIXES
 from . import routes
+from .editing import Editing
 from .layout import LayoutState
 from .services import desktop, pickers
 from .services.notify import notice
 from .stores.app_state import AppState
+from .stores.editor import EditorStore
 from .stores.extract import ExtractStore
 from .stores.library import LibraryStore
 from .stores.viewer import READY, ViewerStore
@@ -47,6 +49,9 @@ class Shell:
         self.library = LibraryStore(self)
         self.viewer = ViewerStore(self)
         self.extract = ExtractStore(self)
+        self.editor = EditorStore(self)
+        self.editing = Editing(self)
+        self.typing = False  # a text field has the focus: letters are text, not shortcuts
         self._resize: asyncio.TimerHandle | None = None
         self._size = (0.0, 0.0)
 
@@ -56,6 +61,9 @@ class Shell:
 
     async def close(self) -> None:
         """End the background work and the renderer, then the window."""
+        if not await self.editing.leave():
+            return
+        await self.editor.close()
         player = await self.viewer.close()
         try:
             await self.library.close()
@@ -98,9 +106,13 @@ class Shell:
 
     async def export_animation(self, options, keep_view: bool) -> None:
         viewer = self.viewer
+        await self.write_animation(safe_name(viewer.state.name), options,
+                                   lambda target: viewer.export(target, options, keep_view=keep_view))
+
+    async def write_animation(self, name: str, options, write) -> None:
+        """Ask for the file and let ``write(target)`` make it; it gives None when it was cancelled."""
         suffix = SUFFIXES[options.format]
         title = tr("Export animation", "导出动画", "アニメーションを書き出す")
-        name = safe_name(viewer.state.name)
         if suffix:
             target = await pickers.pick_save(title, name + suffix, app_config.get("export_dir"))
         else:  # a folder of pictures
@@ -109,7 +121,7 @@ class Shell:
         if not target:
             return
         try:
-            written = await viewer.export(Path(target), options, keep_view=keep_view)
+            written = await write(Path(target))
         except Exception as exc:
             _log.exception("Could not export %s", target)
             self.notify("error", tr("Export failed", "导出失败", "書き出しに失敗しました"), str(exc))

@@ -15,7 +15,6 @@ from ..tokens import PICTURE_GROUNDS, TYPE, Size, Space
 from .form import choice, note, row
 
 WHITE, BLACK, GREEN = (PICTURE_GROUNDS[name] for name in ("white", "black", "green"))
-LONGEST = 60.0  # seconds offered for an animation that does not say its length
 
 
 def _problem(name: str) -> str:
@@ -31,9 +30,10 @@ def _problem(name: str) -> str:
 
 
 @ft.component
-def ExportForm(duration: float, on_export):
+def ExportForm(player, start: float, end: float, speed: float, on_export):
     shell = use_shell()
-    options, set_options = ft.use_state(lambda: ExportOptions(width=512, height=_height(shell, 512), end=duration))
+    options, set_options = ft.use_state(lambda: ExportOptions(
+        width=512, height=_height(player, 512), start=round(start, 3), end=round(end, 3), speed=speed))
     keep_view, set_keep_view = ft.use_state(False)
     palette = palette_for(shell.page)
 
@@ -47,7 +47,7 @@ def ExportForm(duration: float, on_export):
                 return
             changes = {name: changed}
             if name == "width":
-                changes["height"] = _height(shell, changed)
+                changes["height"] = _height(player, changed)
             set_options(replace(options, **changes))
 
         return ft.TextField(key=f"{name}:{options.width if name == 'height' else ''}", label=label, value=f"{value:g}",
@@ -64,7 +64,7 @@ def ExportForm(duration: float, on_export):
                  f"{options.frames} 帧，约占用 {estimated_memory(options.frames, options.width, options.height) >> 20} MB 内存",
                  f"{options.frames} フレーム、メモリ約 {estimated_memory(options.frames, options.width, options.height) >> 20} MB")
 
-    def start(_event) -> None:
+    def begin(_event) -> None:
         shell.page.pop_dialog()
         shell.page.run_task(on_export, replace(options, background=background), keep_view)
 
@@ -86,18 +86,16 @@ def ExportForm(duration: float, on_export):
         ft.Text(_problem(problem), style=text_style(TYPE.meta, color=palette.danger.fg)),
         ft.Row(alignment=ft.MainAxisAlignment.END, controls=[
             ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: shell.page.pop_dialog()),
-            ft.FilledButton(tr("Export…", "导出…", "書き出す…"), disabled=bool(problem), on_click=start)])])
+            ft.FilledButton(tr("Export…", "导出…", "書き出す…"), disabled=bool(problem), on_click=begin)])])
 
 
-def _height(shell, width: int) -> int:
+def _height(player, width: int) -> int:
     """In the proportions of the picture on screen."""
-    player = shell.viewer.player
-    return max(16, round(width * player.height / player.width)) if player is not None else width
+    return max(16, round(width * player.height / player.width))
 
 
-def show_export(shell) -> None:
-    duration = shell.viewer.player.duration or 0.0
+def show_export(shell, player, on_export, *, start: float = 0.0, end: float = 0.0, speed: float = 1.0) -> None:
+    """``on_export(options, keep_view)`` runs after the user confirmed."""
     shell.page.show_dialog(ft.AlertDialog(
         modal=True, title=ft.Text(tr("Export animation", "导出动画", "アニメーションを書き出す")),
-        content=component_content(
-            ExportForm, round(min(duration, LONGEST), 3) or 3.0, shell.export_animation)))
+        content=component_content(ExportForm, player, start, end or 3.0, speed, on_export)))

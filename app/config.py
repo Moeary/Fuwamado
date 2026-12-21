@@ -33,6 +33,12 @@ DEFAULTS: dict[str, Any] = {
     "backdrop": "theme",
     "inspector_width": 320,
     "export_dir": "",
+    # the editor
+    "timeline_open": True,
+    "recovery": True,
+    "recovery_interval": 60,  # seconds
+    "recovery_keep": 3,  # points per opened model
+    "shortcuts": {},  # only what the user changed
     # app/studio: results and optional programs; empty means the default place or an automatic search
     "output_root": "",
     "textures_only": False,

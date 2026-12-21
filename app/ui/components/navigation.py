@@ -9,8 +9,8 @@ from ..icons import NavIcon, StateIcon
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Size, Space
 
-ICONS = {routes.LIBRARY: NavIcon.LIBRARY, routes.VIEWER: NavIcon.VIEWER, routes.EXTRACT: NavIcon.EXTRACT,
-         routes.SETTINGS: NavIcon.SETTINGS}
+ICONS = {routes.LIBRARY: NavIcon.LIBRARY, routes.VIEWER: NavIcon.VIEWER, routes.EDITOR: NavIcon.EDITOR,
+         routes.EXTRACT: NavIcon.EXTRACT, routes.SETTINGS: NavIcon.SETTINGS}
 
 
 def _foot_item(shell, destination: str) -> ft.Control:

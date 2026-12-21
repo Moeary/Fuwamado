@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,6 +73,33 @@ async def export(player, target: Path, options: ExportOptions, *, keep_view: boo
                 raise InterruptedError
             images.append((await session.frame(now - before)).image())
             progress(len(images) / len(times) * 0.8)
+    return await _write(images, target, options, progress, cancelled)
+
+
+async def export_poses(copy, target: Path, options: ExportOptions, pose: Callable[[float], tuple], look: list[tuple] = (), *,
+                       settle: Callable[..., Awaitable[None]] | None = None,
+                       progress: Callable[[float], None] = lambda _part: None,
+                       cancelled: Callable[[], bool] = lambda: False) -> Path:
+    """Draw ``copy``, an unmounted player, once for every frame with the command ``pose(seconds)`` gives."""
+    times = frame_times(options.start, options.end, options.fps, options.speed)
+    step = 1 / options.fps
+    images = []
+    async with copy.session() as session:
+        await session.frame(0)
+        frame = await session.frame(0, *look, pose(times[0]))
+        if errors := [data for kind, data in frame.events if kind == "error"]:
+            raise RuntimeError(str(errors[0]))
+        if settle is not None:
+            await settle(session, times, step)
+        for index, seconds in enumerate(times):
+            if cancelled():
+                raise InterruptedError
+            images.append((await session.frame(step if index or settle else 0, pose(seconds))).image())
+            progress(len(images) / len(times) * 0.8)
+    return await _write(images, target, options, progress, cancelled)
+
+
+async def _write(images: list, target: Path, options: ExportOptions, progress, cancelled) -> Path:
     background = ImageColor.getrgb(options.background)[:3] if options.background else (255, 255, 255)
     total = len(images)
     loop = asyncio.get_running_loop()
