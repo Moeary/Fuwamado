@@ -18,7 +18,7 @@ import flet_anim as anim
 from ...bootstrap import temp_dir
 from ...config import app_config
 from ...core import animation_render
-from ...core.loading import load_model
+from ...core.loading import load_model, old_family
 from ...core.models import IMAGE, LIVE2D, SPINE
 from ...core.sources import Item, Source, SourceError, open_source
 from ...i18n import current_language, tr
@@ -150,10 +150,10 @@ class ViewerStore(StageStore):
 
         def load():
             model = load_model(path)
-            return model, model.validate(check_runtime=True)
+            return model, model.validate(check_runtime=True), old_family(path)
 
         try:
-            model, report = await asyncio.to_thread(load)
+            model, report, old = await asyncio.to_thread(load)
             if generation != self._generation:
                 return
             state.name, state.kind, state.version = name or model.name, model.kind, model.family or ""
@@ -164,6 +164,9 @@ class ViewerStore(StageStore):
             if report.errors:
                 raise RuntimeError("\n".join(issue.message for issue in report.errors[:6]))
             state.problems = tuple(issue.message for issue in report.warnings)
+            if old:
+                state.problems = (tr(f"Spine {old}, shown as a converted 3.8 copy", f"Spine {old} 模型，已转换为 3.8 副本显示",
+                                     f"Spine {old} を 3.8 に変換して表示しています"), *state.problems)
             await self._stage_settled()  # the picture is rendered in the stage's size
             if generation != self._generation:
                 return

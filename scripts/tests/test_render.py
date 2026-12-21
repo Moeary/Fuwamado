@@ -13,7 +13,8 @@ from PIL import Image
 
 from app.core import scanner, thumbnails
 from app.core.library import Library
-from app.core.loading import load_model
+from app.core.loading import load_model, old_family
+from app.studio.spine_converter import convert_spine
 
 
 def sample() -> Path | None:
@@ -56,6 +57,16 @@ class PublicModelsTest(unittest.IsolatedAsyncioTestCase):
             if path.suffix in (".json", ".skel") and anim.available("spine", family=path.parts[-3]):
                 with self.subTest(path=str(path.relative_to(MODELS))):
                     await self.draw(path)
+
+    async def test_old_spine_is_shown_converted(self):
+        source = MODELS / "spine/3.8/spineboy/spineboy-pro.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            for version in ("3.5.51", "3.6.53", "3.7.94"):
+                with self.subTest(version=version):
+                    old = await asyncio.to_thread(convert_spine, source, tmp, version, "skel")
+                    self.assertEqual(old_family(old.skeleton_path), version[:3])
+                    await self.draw(old.skeleton_path)
+        self.assertEqual(old_family(source), "")
 
     @unittest.skipUnless(anim.available("live2d"), "the Live2D runtime is not installed")
     async def test_live2d(self):
