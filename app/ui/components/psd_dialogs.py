@@ -22,12 +22,12 @@ LONGEST = (2048, 4096, 8192, 0)
 SIDE, SLIDE, MARKED = "side", "slide", "marked"
 
 
-def _show(shell, title: str, content: ft.Control, *, width: float = Size.DIALOG_MAX_WIDTH, height: float | None = None) -> None:
+def show_form(shell, title: str, content: ft.Control, *, width: float = Size.DIALOG_MAX_WIDTH, height: float | None = None) -> None:
     """A dialog whose own content has the buttons, as they depend on what was entered."""
     shell.page.show_dialog(ft.AlertDialog(modal=True, title=ft.Text(title), content=ft.Container(width=width, height=height, content=content)))
 
 
-def _buttons(shell, label: str, action, *, disabled: bool = False) -> ft.Control:
+def form_buttons(shell, label: str, action, *, disabled: bool = False) -> ft.Control:
     def go(_event) -> None:
         shell.page.pop_dialog()
         action()
@@ -72,13 +72,13 @@ def _ExportForm(name: str, count: int, selected: bool, on_export):
                      hint=tr("To paint or erase them together; writing back still tells them apart.",
                              "可整体绘制或擦除；回写时仍按部件拆分。", "まとめて描けます。書き戻しは部品ごとに行われます。"))]
     return ft.Column(tight=True, spacing=Space.SM, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-        *rows, _buttons(shell, tr("Export", "导出", "書き出し"), lambda: on_export(replace(wanted, name=wanted.name.strip())),
+        *rows, form_buttons(shell, tr("Export", "导出", "書き出し"), lambda: on_export(replace(wanted, name=wanted.name.strip())),
                         disabled=not wanted.name.strip())])
 
 
 def show_psd_export(shell, name: str, count: int, selected: bool, on_export) -> None:
     """``on_export(PsdExport)``"""
-    _show(shell, tr("Export a PSD", "导出 PSD", "PSD を書き出す"), component_content(_ExportForm, name, count, selected, on_export))
+    show_form(shell, tr("Export a PSD", "导出 PSD", "PSD を書き出す"), component_content(_ExportForm, name, count, selected, on_export))
 
 
 # ── write-back ───────────────────────────────────────────────────────────────
@@ -137,14 +137,14 @@ def _WriteBackForm(files: list[PsdFile], first: Path | None, on_write):
             value=shared, on_change=lambda e: set_shared(bool(e.control.value)), tooltip=", ".join(also),
             label=tr(f"Also change the {len(also)} ArtMeshes that share these pixels", f"同步修改共用这些像素的 {len(also)} 个部件",
                      f"同じ画素を使う {len(also)} 個のメッシュも変更")))
-    parts.append(_buttons(shell, tr("Write back", "回写", "書き戻す"), lambda: on_write(chosen, name.strip(), shared and not several),
+    parts.append(form_buttons(shell, tr("Write back", "回写", "書き戻す"), lambda: on_write(chosen, name.strip(), shared and not several),
                           disabled=not chosen or not name.strip()))
     return ft.Column(tight=True, spacing=Space.SM, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=parts)
 
 
 def show_write_back(shell, files: list[PsdFile], first: Path | None, on_write) -> None:
     """``on_write(paths, name, allow_shared)``"""
-    _show(shell, tr("Write PSDs back", "回写 PSD", "PSD を書き戻す"), component_content(_WriteBackForm, files, first, on_write))
+    show_form(shell, tr("Write PSDs back", "回写 PSD", "PSD を書き戻す"), component_content(_WriteBackForm, files, first, on_write))
 
 
 # ── comparison ───────────────────────────────────────────────────────────────
@@ -244,12 +244,12 @@ def _MatchForm(name: str, sizes: list[tuple[int, int]], textures: list[dict], au
                      *(ft.DropdownOption(key=t["path"], text=Path(t["path"]).name) for t in fitting[i])]))
             for i, size in enumerate(sizes)]
     mapping = None if automatic else {i: Path(p) for i, p in chosen.items() if p}
-    rows.append(_buttons(shell, tr("Import", "导入", "読み込む"), lambda: on_import(title.strip(), mapping),
+    rows.append(form_buttons(shell, tr("Import", "导入", "読み込む"), lambda: on_import(title.strip(), mapping),
                          disabled=not title.strip() or mapping == {}))
     return ft.Column(tight=True, spacing=Space.SM, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=rows)
 
 
 def show_match(shell, found: dict, name: str, sizes: list[tuple[int, int]], on_import) -> None:
     """``on_import(name, mapping)``; the mapping is None for textures that fit on their own."""
-    _show(shell, tr("Import a skin", "导入皮肤", "スキンを読み込む"),
+    show_form(shell, tr("Import a skin", "导入皮肤", "スキンを読み込む"),
           component_content(_MatchForm, name, sizes, found["textures"], found["automatic_mapping"], on_import))

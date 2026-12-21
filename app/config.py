@@ -47,6 +47,10 @@ DEFAULTS: dict[str, Any] = {
     "convert_format": "json",
     "convert_project": False,
     "steam_path": "",
+    "mod_recent": [],  # ViewerEX projects, the last one first
+    "mcp_transport": "streamable-http",
+    "mcp_port": 8765,
+    "mcp_workspace": "",
     "tool_archive": "",
     "tool_assetstudio": "",
     "tool_cubism_core": "",
@@ -64,6 +68,7 @@ CHOICES: dict[str, tuple] = {
     "render_scale": RENDER_SCALES,
     "backdrop": BACKDROPS,
     "convert_format": ("json", "skel"),
+    "mcp_transport": ("streamable-http", "stdio"),
 }
 
 

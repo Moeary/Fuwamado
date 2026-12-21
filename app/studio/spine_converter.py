@@ -626,6 +626,11 @@ def _resolved_from_model_config(
     return _resolved_for_skeleton(skeleton, root, config_path, atlases, textures)
 
 
+def skeleton_of(source: str | os.PathLike[str]) -> Path:
+    """The skeleton file a conversion of ``source`` reads."""
+    return _resolve_source(Path(source).expanduser().resolve()).skeleton_path
+
+
 def discover_spine_conversion_sources(
     root: str | os.PathLike[str],
     *,

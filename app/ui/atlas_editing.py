@@ -8,7 +8,7 @@ from ..core.animation_render import safe_name
 from ..i18n import tr
 from .look_editing import PICTURES
 from .services import pickers
-from .stores.editor import REFUSED, free_path
+from .stores.jobs import REFUSED, free_path
 
 
 class AtlasEditing:

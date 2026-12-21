@@ -20,7 +20,8 @@ from .components.form import note
 from .look_editing import LookEditing
 from .services import pickers
 from .services.dialogs import confirm, dialog_open, prompt_text
-from .stores.editor import READY, REFUSED, free_path
+from .stores.editor import READY
+from .stores.jobs import REFUSED, free_path
 from .theme import text_style
 from .tokens import TYPE, Size, Space
 
@@ -43,8 +44,7 @@ class Editing:
         return self.shell.page
 
     def failed(self, title: str, exc: Exception) -> None:
-        _log.warning("%s: %s", title, exc, exc_info=not isinstance(exc, REFUSED))
-        self.shell.notify("error", title, str(exc) or type(exc).__name__)
+        self.shell.failed(title, exc)
 
     # ── opening ──────────────────────────────────────────────────────────────
 

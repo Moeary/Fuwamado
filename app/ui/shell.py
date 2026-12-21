@@ -26,9 +26,12 @@ from .services.notify import notice
 from .stores.app_state import AppState
 from .stores.editor import EditorStore
 from .stores.extract import ExtractStore
+from .stores.jobs import REFUSED
 from .stores.library import LibraryStore
+from .stores.tools import ToolsStore
 from .stores.viewer import READY, ViewerStore
 from .theme import apply_theme, resolve_mode
+from .tooling import Tooling
 
 _log = logging.getLogger(__name__)
 
@@ -51,6 +54,8 @@ class Shell:
         self.extract = ExtractStore(self)
         self.editor = EditorStore(self)
         self.editing = Editing(self)
+        self.tools = ToolsStore(self)
+        self.tooling = Tooling(self)
         self.typing = False  # a text field has the focus: letters are text, not shortcuts
         self._resize: asyncio.TimerHandle | None = None
         self._size = (0.0, 0.0)
@@ -64,6 +69,7 @@ class Shell:
         if not await self.editing.leave():
             return
         await self.editor.close()
+        await self.tools.close()
         player = await self.viewer.close()
         try:
             await self.library.close()
@@ -178,6 +184,28 @@ class Shell:
 
     def notify(self, kind: str, title: str, content: str = "", action: str = "", on_action=None) -> None:
         notice(self.page, kind, title, content, action, on_action, duration_ms=10000 if on_action else 4000)
+
+    def failed(self, title: str, exc: Exception) -> None:
+        _log.warning("%s: %s", title, exc, exc_info=not isinstance(exc, REFUSED))
+        self.notify("error", title, str(exc) or type(exc).__name__)
+
+    async def attempt(self, title: str, work):
+        """What ``work`` gives, or None after its error was shown or it was cancelled."""
+        try:
+            return await work
+        except InterruptedError:
+            return None
+        except REFUSED as exc:
+            self.failed(title, exc)
+            return None
+
+    def try_now(self, title: str, action, *args):
+        """``attempt`` for something quick."""
+        try:
+            return action(*args)
+        except REFUSED as exc:
+            self.failed(title, exc)
+            return None
 
     # ── runtimes ─────────────────────────────────────────────────────────────
 

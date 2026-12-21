@@ -35,8 +35,8 @@ def message(shell, icon: ft.IconData, title: str, text: str = "", *, actions: li
         ft.Text(title, style=text_style(TYPE.section_title_compact), text_align=ft.TextAlign.CENTER),
     ]
     if text:
-        parts.append(ft.Text(text, style=text_style(TYPE.body, color=palette.on_surface_variant), selectable=True,
-                             text_align=ft.TextAlign.CENTER, max_lines=8, overflow=ft.TextOverflow.ELLIPSIS))
+        parts.append(ft.Text(text, style=text_style(TYPE.body, color=palette.on_surface_variant), selectable=danger,
+                             text_align=ft.TextAlign.CENTER))  # selectable text with max_lines would keep that many lines free
     if actions:
         parts.append(ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=Space.SM, wrap=True, controls=actions))
     return ft.Container(expand=True, alignment=ft.Alignment.CENTER, padding=Space.XL, content=ft.Container(

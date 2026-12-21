@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 from ...bootstrap import temp_dir
 from ...i18n import tr
 from ...studio import psd_tasks, toolchain
+from ...studio.live2dviewer_mod_project import read_artmesh_areas
 from ..services import desktop
 
 ORIGINAL = "original"
@@ -55,7 +56,7 @@ class Appearance:
     # ── skins ────────────────────────────────────────────────────────────────
 
     def skins(self) -> list[dict]:
-        return self.session.skin_state_snapshot()["entries"]
+        return [{**s, "name": tr("Original", "原始", "オリジナル")} if s["id"] == ORIGINAL else s for s in self.session.skin_state_snapshot()["entries"]]
 
     def apply(self, skin: str) -> None:
         self.store.edit(self.session.apply_skin, skin)
@@ -80,6 +81,16 @@ class Appearance:
     async def export_skin(self, skin: str, target: Path) -> Path:
         await self.store.run(tr("Exporting the skin", "正在导出皮肤", "スキンを書き出し中"),
                              lambda _progress, _cancelled: self.session.export_skin(skin, target))
+        return target
+
+    def triggers(self) -> list[dict]:
+        """The hit areas and ArtMeshes a click may change the skin with: those without a motion."""
+        return [a for a in read_artmesh_areas(self.session.model_path) if not a["motion"]]
+
+    async def export_package(self, skins: tuple[str, ...], trigger: str | None, target: Path) -> Path:
+        """A ViewerEX package that goes through ``skins`` with every click on ``trigger``."""
+        await self.store.run(tr("Exporting the package", "正在导出换装包", "パッケージを書き出し中"),
+                             lambda _progress, _cancelled: self.session.export_viewerex(skins, target, trigger_id=trigger))
         return target
 
     # ── textures ─────────────────────────────────────────────────────────────

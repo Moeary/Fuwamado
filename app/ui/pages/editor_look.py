@@ -51,11 +51,13 @@ def _skins(shell, doc) -> list[ft.Control]:
         return ft.PopupMenuButton(icon=AppIcon.MORE, icon_size=Size.ICON, items=[
             ft.PopupMenuItem(content=tr("Export the model with it…", "导出带此皮肤的模型…", "このスキンでモデルを書き出す…"),
                              on_click=lambda _e: run(editing.export_skin, skin)),
+            ft.PopupMenuItem(content=tr("Add to the click-to-change project", "加入 ViewerEX 换装工程", "着せ替えプロジェクトに追加"),
+                             on_click=lambda _e: run(shell.tooling.send_skin, skin)),
             ft.PopupMenuItem(content=tr("Rename…", "重命名…", "名前を変更…"), disabled=original, on_click=lambda _e: run(editing.rename_skin, skin)),
             ft.PopupMenuItem(content=tr("Delete", "删除", "削除"), disabled=original, on_click=lambda _e: run(editing.remove_skin, skin))])
 
     skins = look.skins()
-    rows = [_line(shell, skin["name"] if skin["id"] != ORIGINAL else where["original"],
+    rows = [_line(shell, skin["name"],
                   where.get(skin["source_kind"], skin["source_kind"]) if skin["id"] != ORIGINAL else "",
                   on=skin["id"] == session.active_skin_id, on_click=lambda _e, s=skin["id"]: look.apply(s), tail=[menu(skin)], key=f"skin:{skin['id']}")
             for skin in skins]

@@ -58,7 +58,7 @@ def _task_row(shell, task: store_module.Task) -> ft.Control:
                      tooltip=str(plan.path)), note(shell, details, lines=1)]
     if task.message and task.status == store_module.FAILED:
         texts.append(ft.Text(task.message, style=text_style(TYPE.meta, color=palette_for(shell.page).danger.fg),
-                             max_lines=3, overflow=ft.TextOverflow.ELLIPSIS, selectable=True))
+                             max_lines=3, overflow=ft.TextOverflow.ELLIPSIS, tooltip=task.message))
     controls: list[ft.Control] = [
         ft.Checkbox(value=task.enabled, disabled=locked or not plan.runnable,
                     on_change=lambda e: store.toggle(plan.path, bool(e.control.value))),

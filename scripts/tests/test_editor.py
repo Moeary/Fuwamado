@@ -14,6 +14,7 @@ import flet as ft
 import flet_anim as anim
 from pages import PageCase
 
+from app.i18n import tr
 from app.spine import EditorSpine
 from app.ui import routes
 from app.ui.components.curve_editor import CurveEditor, Track
@@ -163,7 +164,7 @@ class Live2DEditorTest(PageCase):
         found = await look.inspect(HIYORI)
         self.assertTrue(found["automatic_mapping"])
         self.assertTrue(look.import_skin(HIYORI, "Again", None))
-        self.assertEqual([s["name"] for s in look.skins()], ["Original", "Odd", "Again"])
+        self.assertEqual([s["name"] for s in look.skins()], [tr("Original", "原始", ""), "Odd", "Again"])
         self.assertEqual(look.picture(), before)
         look.apply(look.skins()[1]["id"])
         look.rename(look.skins()[1]["id"], "Stranger")

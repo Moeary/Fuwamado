@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import flet as ft
 
+from ...i18n import tr
+from ..icons import AppIcon
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Space
 
@@ -93,3 +95,25 @@ def number_input(shell, label: str, value: float | None, on_commit, *, width: fl
 
     field = text_input(shell, label, text, commit, width=width, key=f"{label}:{text}", disabled=disabled, tooltip=tooltip)
     return field
+
+
+def path_input(shell, value: str, on_commit, on_pick, *, hint: str = "", disabled: bool = False, on_reveal=None, icon=None, tooltip: str = "") -> ft.Control:
+    """A path to type or choose."""
+    field = text_input(shell, "", value, on_commit, expand=True, key=f"path:{value}", disabled=disabled)
+    field.label, field.hint_text = None, hint or None
+    parts: list[ft.Control] = [field, ft.IconButton(icon=icon or AppIcon.FOLDER, disabled=disabled, tooltip=tooltip or tr("Choose", "选择", "選択"),
+                                                    on_click=lambda _e: on_pick())]
+    if on_reveal is not None:
+        parts.append(ft.IconButton(icon=AppIcon.REVEAL, tooltip=tr("Open the folder", "打开文件夹", "フォルダーを開く"), on_click=lambda _e: on_reveal()))
+    return ft.Row(spacing=Space.XS, controls=parts)
+
+
+def job_bar(shell, store, *, cancellable: bool = True) -> list[ft.Control]:
+    """The running job of a ``Jobs`` store, or nothing."""
+    state = store.state
+    if not state.busy:
+        return []
+    row_parts: list[ft.Control] = [ft.Text(state.busy, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, style=text_style(TYPE.body))]
+    if cancellable:
+        row_parts.append(ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: store.cancel()))
+    return [ft.Column(tight=True, spacing=Space.XS, controls=[ft.Row(controls=row_parts), ft.ProgressBar(value=state.progress)])]

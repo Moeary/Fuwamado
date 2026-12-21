@@ -9,12 +9,13 @@ from .pages.editor import EditorPage
 from .pages.extract import ExtractPage
 from .pages.library import LibraryPage
 from .pages.settings import SettingsPage
+from .pages.tools import ToolsPage
 from .pages.viewer import ViewerPage
 from .shell import Shell
 from .stores.app_state import ShellContext, register_shell
 
 PAGES = {routes.LIBRARY: LibraryPage, routes.VIEWER: ViewerPage, routes.EDITOR: EditorPage,
-         routes.EXTRACT: ExtractPage, routes.SETTINGS: SettingsPage}
+         routes.EXTRACT: ExtractPage, routes.TOOLS: ToolsPage, routes.SETTINGS: SettingsPage}
 
 
 @ft.component

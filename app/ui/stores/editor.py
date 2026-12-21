@@ -26,17 +26,16 @@ from ...core.sources import Source, SourceError, open_source
 from ...i18n import tr
 from ...paths import app_data_dir
 from ...presentation import curves, playback
-from ...studio.animation_editing import AnimationEditingError
 from ...studio.editor_recovery import RecoveryStore, capture_recovery
 from ..components.curve_editor import CurveEditor, Track
 from ..components.kept import KeptText, refresh
+from .jobs import REFUSED, Jobs, free_path
 from .stage import StageStore, runtime_message
 
 _log = logging.getLogger(__name__)
 
 EMPTY, LOADING, READY, FAILED = "empty", "loading", "ready", "failed"
 FRAME = 1 / 30  # seconds between the poses the editor sends while it plays
-REFUSED = (AnimationEditingError, ValueError, OSError, RuntimeError, KeyError)  # what a session raises for a bad request
 TICK = 1.0  # seconds between looks at changed files and the recovery interval
 
 
@@ -72,7 +71,7 @@ class EditorState:
     backdrop: str = "theme"
 
 
-class EditorStore(StageStore):
+class EditorStore(Jobs, StageStore):
     def __init__(self, shell):
         super().__init__()
         self.shell = shell
@@ -89,7 +88,6 @@ class EditorStore(StageStore):
         self._generation = 0
         self._source: Source | None = None
         self._ticker: asyncio.Task | None = None
-        self._cancel = False
         self._dragging = False
         self._play_task: asyncio.Task | None = None
 
@@ -441,26 +439,6 @@ class EditorStore(StageStore):
 
     # ── background work ──────────────────────────────────────────────────────
 
-    async def run(self, title: str, work: Callable, *args):
-        """A slow job in a thread. ``work`` gets ``progress(part)`` and ``cancelled()`` first."""
-        state = self.state
-        if state.busy:
-            raise RuntimeError(tr("Another task is still running.", "另一项任务仍在进行。", "別の処理が実行中です。"))
-        self._cancel = False
-        state.busy, state.progress = title, None
-        loop = asyncio.get_running_loop()
-
-        def progress(part: float) -> None:
-            loop.call_soon_threadsafe(setattr, state, "progress", part)
-
-        try:
-            return await asyncio.to_thread(work, progress, lambda: self._cancel, *args)
-        finally:
-            state.busy, state.progress = "", None
-
-    def cancel(self) -> None:
-        self._cancel = True
-
     async def save_copy(self, folder: Path) -> Path:
         """Write the edited model with all editor data to a new folder in ``folder``."""
         self.pause()
@@ -551,13 +529,4 @@ def _document(kind: str):
     return SpineDocument
 
 
-def free_path(folder: Path, name: str) -> Path:
-    """A name nothing has yet in ``folder``."""
-    target, number = folder / name, 1
-    while target.exists():
-        number += 1
-        target = folder / f"{name} {number}"
-    return target
-
-
-__all__ = ["EMPTY", "FAILED", "LOADING", "READY", "EditorState", "EditorStore", "free_path"]
+__all__ = ["EMPTY", "FAILED", "LOADING", "READY", "EditorState", "EditorStore"]

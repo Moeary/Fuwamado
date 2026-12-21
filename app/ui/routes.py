@@ -7,9 +7,10 @@ LIBRARY = "library"
 VIEWER = "viewer"
 EDITOR = "editor"
 EXTRACT = "extract"
+TOOLS = "tools"
 SETTINGS = "settings"
 
-PRIMARY = (LIBRARY, VIEWER, EDITOR, EXTRACT)
+PRIMARY = (LIBRARY, VIEWER, EDITOR, EXTRACT, TOOLS)
 FOOT = (SETTINGS,)
 DESTINATIONS = PRIMARY + FOOT
 
@@ -26,5 +27,6 @@ def label(destination: str) -> str:
         VIEWER: tr("Preview", "预览", "プレビュー"),
         EDITOR: tr("Edit", "编辑", "編集"),
         EXTRACT: tr("Extract", "解包", "展開"),
+        TOOLS: tr("Tools", "工具", "ツール"),
         SETTINGS: tr("Settings", "设置", "設定"),
     }[destination]

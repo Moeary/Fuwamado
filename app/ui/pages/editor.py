@@ -72,7 +72,9 @@ def _bar(shell) -> ft.Control:
                              on_click=lambda _e: run(editing.close_model))]),
         ft.PopupMenuButton(icon=AppIcon.EXPORT, tooltip=tr("Export", "导出", "書き出し"), disabled=off, items=[
             ft.PopupMenuItem(content=tr("Animation…", "动画…", "アニメーション…"), on_click=lambda _e: editing.export_animation()),
-            ft.PopupMenuItem(content=tr("Model…", "模型…", "モデル…"), on_click=lambda _e: run(editing.export_model))]),
+            ft.PopupMenuItem(content=tr("Model…", "模型…", "モデル…"), on_click=lambda _e: run(editing.export_model)),
+            *([ft.PopupMenuItem(content=tr("ViewerEX click-to-change package…", "ViewerEX 点击换装包…", "ViewerEX 着せ替えパッケージ…"),
+                                on_click=lambda _e: run(editing.look.export_package))] if state.kind == LIVE2D else [])]),
         ft.FilledButton(tr("Save", "保存", "保存"), icon=AppIcon.SAVE, disabled=off, tooltip=hint(
             tr("Save an edited copy", "将编辑后的副本保存到新文件夹", "編集済みコピーを保存"), "save"), on_click=lambda _e: run(editing.save)),
     ]

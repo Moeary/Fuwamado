@@ -1,16 +1,18 @@
 """What the buttons of the appearance tab do: skins, textures and PSDs."""
 from __future__ import annotations
 
+import asyncio
 import shutil
 from pathlib import Path
 
 from ..core.animation_render import safe_name
 from ..i18n import tr
 from .components.psd_dialogs import show_comparison, show_match, show_psd_export, show_write_back
+from .components.tool_dialogs import show_package
 from .services import pickers
 from .services.dialogs import confirm, prompt_text
 from .stores.appearance import PsdExport
-from .stores.editor import REFUSED, free_path
+from .stores.jobs import free_path
 
 PICTURES = ["png", "webp", "jpg", "jpeg", "bmp", "tga"]
 
@@ -29,14 +31,7 @@ class LookEditing:
         return (text or "").strip()
 
     async def _try(self, title: str, work):
-        """The result, or None after the error was shown or the task cancelled."""
-        try:
-            return await work
-        except InterruptedError:
-            return None
-        except REFUSED as exc:
-            self.editing.failed(title, exc)
-            return None
+        return await self.shell.attempt(title, work)
 
     # ── skins ────────────────────────────────────────────────────────────────
 
@@ -72,6 +67,21 @@ class LookEditing:
             target = free_path(Path(folder), safe_name(f"{self.shell.editor.state.name} {skin['name']}"))
             if await self._try(tr("Export failed", "导出失败", "書き出しに失敗しました"), self.look.export_skin(skin["id"], target)):
                 self.shell.notify("success", tr("Model exported", "模型已导出", "モデルを書き出しました"), str(target))
+
+    async def export_package(self) -> None:
+        doc, look = self.shell.editor.doc, self.look
+        areas = await asyncio.to_thread(look.triggers)
+        chosen = doc.state.selection
+        show_package(self.shell, look.skins(), look.session.skin_modified, areas, chosen[0] if len(chosen) == 1 else "",
+                     lambda skins, trigger: self.shell.page.run_task(self._export_package, skins, trigger))
+
+    async def _export_package(self, skins: tuple[str, ...], trigger: str | None) -> None:
+        folder = await pickers.pick_folder(tr("Export the package to", "将换装包导出到", "パッケージの書き出し先"))
+        if not folder:
+            return
+        target = free_path(Path(folder), safe_name(f"{self.shell.editor.state.name} ViewerEX"))
+        if await self._try(tr("Export failed", "导出失败", "書き出しに失敗しました"), self.look.export_package(skins, trigger, target)):
+            self.shell.notify("success", tr("Package exported", "换装包已导出", "パッケージを書き出しました"), str(target))
 
     # ── textures ─────────────────────────────────────────────────────────────
 
