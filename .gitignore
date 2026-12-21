@@ -1,0 +1,22 @@
+# pixi environments
+.pixi/*
+!.pixi/config.toml
+
+# native runtimes built on this machine (Spine, Live2D): third-party licenses, never committed
+.native/
+
+build/
+dist/
+data/
+tmp/
+*.log
+.DS_Store
+.env
+.idea/
+.vscode/
+**/__pycache__/
+*.py[co]
+.ruff_cache/
+
+# local notes
+plan.md

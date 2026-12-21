@@ -1,0 +1,103 @@
+"""The settings file: ``settings.json`` in the data folder.
+
+``app_config.get(key)`` returns the saved value when it has the type of the
+default in ``DEFAULTS``, the default otherwise, so a damaged or older file
+never breaks the start.  Unknown keys are kept for newer versions.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from pathlib import Path
+from typing import Any
+
+from .paths import app_data_dir
+
+_log = logging.getLogger(__name__)
+
+THEME_MODES = ("auto", "light", "dark")
+LANGUAGES = ("zh", "en", "ja")
+RENDER_FPS = (24, 30, 60)
+RENDER_SCALES = (1.0, 1.5, 2.0)
+BACKDROPS = ("theme", "checker", "black", "white", "green")
+
+DEFAULTS: dict[str, Any] = {
+    "language": "zh",
+    "theme_mode": "auto",
+    "rail_extended": True,
+    "library_sort": "name",
+    "render_fps": 60,
+    "render_scale": 1.5,  # 2.0 halves the frame rate of a full-size stage (measured on an M5)
+    "backdrop": "theme",
+    "inspector_width": 320,
+    "export_dir": "",
+}
+# Values a key may hold; anything else falls back to the default.
+CHOICES: dict[str, tuple] = {
+    "language": LANGUAGES,
+    "theme_mode": THEME_MODES,
+    "library_sort": ("name", "recent", "added"),
+    "render_fps": RENDER_FPS,
+    "render_scale": RENDER_SCALES,
+    "backdrop": BACKDROPS,
+}
+
+
+class Settings:
+    def __init__(self, path: Path | None = None):
+        self._path = path
+        self._lock = threading.RLock()
+        self._values: dict[str, Any] | None = None
+
+    @property
+    def path(self) -> Path:
+        return self._path or app_data_dir() / "settings.json"
+
+    def _load(self) -> dict[str, Any]:
+        if self._values is None:
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                self._values = data if isinstance(data, dict) else {}
+            except FileNotFoundError:
+                self._values = {}
+            except (OSError, ValueError):
+                _log.warning("Could not read %s, using the defaults", self.path, exc_info=True)
+                self._values = {}
+        return self._values
+
+    def get(self, key: str) -> Any:
+        default = DEFAULTS[key]
+        with self._lock:
+            value = self._load().get(key, default)
+        if isinstance(default, float) and type(value) is int:
+            value = float(value)
+        if type(value) is not type(default) or (key in CHOICES and value not in CHOICES[key]):
+            return default
+        return value
+
+    def set(self, key: str, value: Any) -> None:
+        if key not in DEFAULTS:
+            raise KeyError(key)
+        if key in CHOICES and value not in CHOICES[key]:
+            raise ValueError(f"{key} cannot be {value!r}")
+        with self._lock:
+            values = self._load()
+            if values.get(key, DEFAULTS[key]) == value:
+                return
+            values[key] = value
+            self._save()
+
+    def _save(self) -> None:
+        """Written beside the file and moved over it, so a crash never leaves half a file."""
+        part = self.path.with_name(self.path.name + ".tmp")
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            part.write_text(json.dumps(self._values, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(part, self.path)
+        except OSError:
+            _log.warning("Could not save %s", self.path, exc_info=True)
+
+
+app_config = Settings()

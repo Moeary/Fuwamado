@@ -1,0 +1,30 @@
+[workspace]
+name = "Fuwamado"
+version = "0.1.0"
+description = "Live2D and Spine model library and previewer for the desktop"
+authors = ["Moeary"]
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "win-64", "linux-64"]
+requires-pixi = ">=0.86.0"
+
+[activation.env]
+PYTHONUTF8 = "1"
+
+[dependencies]
+python = "3.13.*"
+cmake = ">=3.26,<4" # compiles the Spine / Live2D bridges into .native
+
+[pypi-dependencies]
+flet = { version = "==1.1.4", extras = ["desktop", "cli"] }
+flet-anim = { version = "==0.8.0", extras = ["spine", "live2d", "lottie"] }
+ruff = ">=0.12"
+
+[tasks]
+start = { cmd = "python main.py", description = "运行程序" }
+native = { cmd = "python scripts/tools/native.py", description = "编译五个 Spine 运行时到 .native（首次需要联网）" }
+native-live2d = { cmd = "python -m flet_anim build-live2d", description = "编译 Live2D 桥接库（需本人接受协议，并用 --sdk 指定官方 SDK）" }
+doctor = { cmd = "python -m flet_anim doctor --probe", description = "检查渲染后端" }
+samples = { cmd = "python -m flet_anim examples fetch spine", description = "下载 Lumi 示例模型（供测试和试用）" }
+test = { cmd = "python -X faulthandler -m unittest discover -s scripts/tests -t scripts/tests -p \"test_*.py\"", description = "运行全部测试" }
+check = { cmd = "ruff check main.py app scripts", description = "静态检查" }
+build = { cmd = "python scripts/tools/build.py", description = "打包当前系统的桌面版到 dist/" }

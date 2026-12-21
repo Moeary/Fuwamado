@@ -1,0 +1,39 @@
+"""Prepare the process before the interface starts.
+
+``prepare_environment`` runs before ``flet_anim`` looks for its native
+runtimes.  In development they are in ``.native`` (Pixi sets
+``PIXI_PROJECT_ROOT``); a build carries the Spine runtimes itself and looks
+for Live2D in the user's data folder.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import platform
+import sys
+
+from .logging_setup import setup_logging
+from .paths import app_data_dir, bundled_spine_home, is_packaged, live2d_home
+from .version import __version__
+
+
+def prepare_environment(environ=os.environ) -> None:
+    if not is_packaged():
+        # `python main.py` outside `pixi run` finds the same runtimes.
+        from .paths import ROOT
+
+        if (ROOT / "pixi.toml").is_file():
+            environ.setdefault("PIXI_PROJECT_ROOT", str(ROOT))
+        return
+    environ.pop("PIXI_PROJECT_ROOT", None)  # a build started from a Pixi shell uses its own files
+    if bundled_spine_home().is_dir():
+        environ.setdefault("FLET_SPINE_HOME", str(bundled_spine_home()))
+    environ.setdefault("FLET_ANIM_LIVE2D_HOME", str(live2d_home()))
+
+
+def prepare() -> None:
+    app_data_dir().mkdir(parents=True, exist_ok=True)
+    setup_logging()
+    logging.getLogger(__name__).info(
+        "Fuwamado %s starting (Python %s, %s %s, %s)", __version__, platform.python_version(),
+        sys.platform, platform.machine(), "packaged" if is_packaged() else "source")
