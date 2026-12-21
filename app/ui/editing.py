@@ -13,6 +13,7 @@ from ..core.animation_render import safe_name
 from ..core.models import LIVE2D
 from ..i18n import tr
 from ..presentation import playback, shortcuts
+from ..presentation.viewport import STEP
 from . import routes
 from .atlas_editing import AtlasEditing
 from .components.export_dialog import show_export
@@ -184,10 +185,18 @@ class Editing:
         if name and name.strip() and name.strip() != previous:
             self.store.edit(self.store.doc.session.rename_named_selection, previous, name.strip())
 
+    def export_selection(self) -> None:
+        store = self.store
+        if store.state.kind == LIVE2D and store.doc.state.selection and not store.state.busy:
+            self.look.export_psd(selected=True)
+
     # ── the keyboard ─────────────────────────────────────────────────────────
 
     def on_key(self, event: ft.KeyboardEvent) -> None:
         shell, store = self.shell, self.store
+        if shell.key_catcher is not None:
+            shell.key_catcher(shortcuts.spell(event.key, shift=event.shift, ctrl=event.ctrl, alt=event.alt, meta=event.meta))
+            return
         if shell.state.destination != routes.EDITOR or store.state.phase != READY or dialog_open(self.page):
             return
         pressed = shortcuts.spell(event.key, shift=event.shift, ctrl=event.ctrl, alt=event.alt, meta=event.meta)
@@ -200,6 +209,8 @@ class Editing:
             "delete_key": store.delete_key, "save": lambda: run(self.save), "export_animation": self.export_animation,
             "new_animation": lambda: run(self.new_animation), "copy_animation": lambda: run(self.copy_animation),
             "save_selection": lambda: run(self.name_selection),
+            "zoom_in": lambda: store.zoom(STEP), "zoom_out": lambda: store.zoom(1 / STEP), "zoom_fit": store.fit,
+            "export_selection": self.export_selection,
         }
         if action in common:
             common[action]()

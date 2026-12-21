@@ -175,9 +175,10 @@ class SpineDocument:
         known = {
             "hide": self.toggle_hidden, "isolate": self.solo, "show_all": self.show_all,
             "tool_move": lambda: self.set_tool(TRANSLATE), "tool_pick": lambda: self.set_tool(ROTATE), "tool_box": self.toggle_bones,
-            "key_slot": self.key_slot, "raise_slot": lambda: self.move_slot(1), "lower_slot": lambda: self.move_slot(-1),
+            "tab_1": lambda: self.set_tab(STRUCTURE), "tab_2": lambda: self.set_tab(SLOTS), "tab_3": lambda: self.set_tab(ATLAS),
+            "key_slot": self.key_slot, "clear_slot_key": self.clear_slot_key, "raise_slot": lambda: self.move_slot(1), "lower_slot": lambda: self.move_slot(-1),
         }
-        if action in known and not (action.endswith("_slot") and state.kind != SLOT):
+        if action in known and not ("_slot" in action and state.kind != SLOT):
             known[action]()
 
     def animations(self) -> dict[str, str]:
@@ -543,6 +544,14 @@ class SpineDocument:
 
     def delete_slot_key(self, seconds: float) -> None:
         self.store.edit(self.session.delete_slot_key, self.state.name, self.store.state.animation, seconds)
+
+    def clear_slot_key(self) -> None:
+        """Delete the key at the present time."""
+        now = self.store.time
+        for key in self.slot_keys(self.state.name):
+            if abs(float(key.get("time", 0.0)) - now) < 1e-3:
+                self.delete_slot_key(float(key.get("time", 0.0)))
+                return
 
     def draw_order(self) -> list[str]:
         """The slots from back to front."""

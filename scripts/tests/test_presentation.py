@@ -122,6 +122,9 @@ class CurvesTest(unittest.TestCase):
         self.assertEqual(shortcuts.conflicts({}), set())
         self.assertEqual(shortcuts.conflicts({"redo": "Mod+Z"}), {"undo", "redo"})
         self.assertEqual(shortcuts.pretty("Mod+Shift+Z", "darwin"), "⇧⌘Z")
+        custom = shortcuts.changed({"gone": "X"}, "play", "P")
+        self.assertEqual(custom, {"play": "P"})
+        self.assertEqual(shortcuts.changed(custom, "play", "Space"), {})
 
 
 class ArchitectureTest(unittest.TestCase):

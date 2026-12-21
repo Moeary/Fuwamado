@@ -75,7 +75,7 @@ def text_input(shell, label: str, value: str = "", on_commit=None, *, on_change=
         commit(event)
 
     return ft.TextField(
-        key=key, label=label, value=value, width=width, expand=expand, dense=True, prefix_icon=prefix_icon, disabled=disabled,
+        key=key, label=label or None, value=value, width=width, expand=expand, dense=True, prefix_icon=prefix_icon, disabled=disabled,
         tooltip=tooltip or None, text_style=text_style(TYPE.body), content_padding=ft.Padding.symmetric(horizontal=Space.MD, vertical=Space.SM),
         on_focus=lambda _e: setattr(shell, "typing", True), on_blur=leave, on_submit=commit,
         on_change=(lambda e: on_change(e.control.value or "")) if on_change else None)
@@ -100,7 +100,7 @@ def number_input(shell, label: str, value: float | None, on_commit, *, width: fl
 def path_input(shell, value: str, on_commit, on_pick, *, hint: str = "", disabled: bool = False, on_reveal=None, icon=None, tooltip: str = "") -> ft.Control:
     """A path to type or choose."""
     field = text_input(shell, "", value, on_commit, expand=True, key=f"path:{value}", disabled=disabled)
-    field.label, field.hint_text = None, hint or None
+    field.hint_text = hint or None
     parts: list[ft.Control] = [field, ft.IconButton(icon=icon or AppIcon.FOLDER, disabled=disabled, tooltip=tooltip or tr("Choose", "选择", "選択"),
                                                     on_click=lambda _e: on_pick())]
     if on_reveal is not None:

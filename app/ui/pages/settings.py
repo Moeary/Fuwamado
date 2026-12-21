@@ -1,20 +1,39 @@
-"""Settings: appearance, library folders, rendering, runtimes and about."""
+"""Settings: general, results, the editor, programs and runtimes, about."""
 from __future__ import annotations
+
+import asyncio
 
 import flet as ft
 
-from ...config import RENDER_FPS, RENDER_SCALES, app_config
+from ...config import RENDER_FPS, RENDER_SCALES, TEXT_SCALES, app_config
 from ...core.runtimes import SPINE_VERSIONS
 from ...i18n import tr
 from ...paths import app_data_dir
+from ...studio import tool_install, toolchain
+from ...studio.settings_manager import SettingsManager
 from ...version import __version__
-from ..components.form import badge, choice, group, row
+from .. import routes
+from ..components.form import badge, choice, group, number_input, path_input, row
 from ..components.page_frame import page_frame
+from ..components.shortcut_list import ShortcutList
 from ..icons import AppIcon
 from ..stores.app_state import use_shell
+from ..stores.convert import TARGETS
 from ..tokens import Size, Space
 
 LANGUAGE_NAMES = {"zh": "简体中文", "en": "English", "ja": "日本語"}
+GENERAL, RESULTS, EDITOR, PROGRAMS, ABOUT = "general", "results", "editor", "programs", "about"
+
+
+def _switch(shell, key: str, *, disabled: bool = False) -> ft.Switch:
+    return ft.Switch(value=app_config.get(key), disabled=disabled, on_change=lambda e: shell.set_setting(key, bool(e.control.value)))
+
+
+def _whole(shell, key: str, low: int, high: int) -> ft.Control:
+    return number_input(shell, "", app_config.get(key), lambda v: shell.set_setting(key, max(low, min(high, int(v)))), digits=0)
+
+
+# ── general ──────────────────────────────────────────────────────────────────
 
 
 def _folders(shell) -> list[ft.Control]:
@@ -29,34 +48,19 @@ def _folders(shell) -> list[ft.Control]:
     return rows
 
 
-def _runtimes(shell) -> list[ft.Control]:
-    status = shell.state.runtimes
-    if status is None:
-        return [ft.ProgressBar()]
-    ready = tr("Ready", "可用", "利用可能")
-    live2d = badge(shell, ready, "success") if status.live2d else ft.FilledButton(
-        tr("Set up", "启用", "有効化"), on_click=lambda _e: shell.page.run_task(shell.set_up_live2d))
-    return [
-        row(shell, "Spine", ft.Row(tight=True, spacing=Space.XS,
-                                    controls=[badge(shell, v, "success" if v in status.spine else "warning") for v in SPINE_VERSIONS])),
-        row(shell, "Live2D Cubism 3–5", live2d, "" if status.live2d else tr(
-            "You accept Live2D's agreements yourself; it needs the official SDK and a C++ compiler for now.",
-            "需本人接受 Live2D 协议。目前还需要官方 SDK 和 C++ 编译器。",
-            "ご自身で Live2D の契約に同意する必要があります。現在は公式 SDK と C++ コンパイラも必要です。")),
-    ]
-
-
-@ft.component
-def SettingsPage():
-    shell = use_shell()
-    ft.use_state(shell.library.state)
+def _general(shell) -> list[ft.Control]:
     state = shell.state
-    groups = [
+    return [
         group(shell, tr("Appearance", "外观", "外観"), [
             row(shell, tr("Theme", "主题", "テーマ"), choice(state.theme_mode, {
                 "auto": tr("System", "跟随系统", "システム"), "light": tr("Light", "浅色", "ライト"),
                 "dark": tr("Dark", "深色", "ダーク")}, shell.set_theme_mode)),
             row(shell, tr("Language", "语言", "言語"), choice(state.language, LANGUAGE_NAMES, shell.set_language)),
+            row(shell, tr("Text size", "文字大小", "文字サイズ"), choice(
+                app_config.get("text_scale"), {v: f"{v:.0%}" for v in TEXT_SCALES}, shell.set_text_scale)),
+            row(shell, tr("Start with", "启动时显示", "起動時の画面"), ft.Dropdown(
+                value=app_config.get("startup_page"), dense=True, width=180, options=[ft.DropdownOption(key=d, text=routes.label(d)) for d in routes.PRIMARY],
+                on_select=lambda e: shell.set_setting("startup_page", e.control.value))),
         ]),
         group(shell, tr("Library folders", "资源库文件夹", "ライブラリのフォルダー"), _folders(shell)),
         group(shell, tr("Rendering", "渲染", "レンダリング"), [
@@ -69,12 +73,174 @@ def SettingsPage():
                 tr("2× is sharp on high-density screens and costs more.", "2× 在高分屏上更清晰，开销也更大。",
                    "2× は高精細画面で鮮明ですが、負荷も増えます。")),
         ]),
-        group(shell, tr("Runtimes", "运行时", "ランタイム"), _runtimes(shell)),
-        group(shell, tr("About", "关于", "情報"), [
-            row(shell, f"Fuwamado {__version__}"),
-            row(shell, tr("Data folder", "数据文件夹", "データフォルダー"), hint=str(app_data_dir())),
+    ]
+
+
+# ── results ──────────────────────────────────────────────────────────────────
+
+
+def _results(shell) -> list[ft.Control]:
+    run = shell.page.run_task
+    json_format = app_config.get("convert_format") == "json"
+    return [
+        group(shell, tr("Folder for results", "输出目录", "出力フォルダー"), [
+            path_input(shell, app_config.get("output_root"), shell.set_output_root, lambda: run(shell.pick_output_root),
+                       hint=SettingsManager().get_output_root(), on_reveal=lambda: run(shell.reveal, SettingsManager().get_output_root())),
+            row(shell, tr("Extracted packages, PSDs, ViewerEX projects and animations each get a folder in it.",
+                          "解包结果、PSD、换装工程与动画各占其中一个子文件夹。", "展開結果・PSD・着せ替え・アニメーションはそれぞれのサブフォルダーに入ります。")),
+        ]),
+        group(shell, tr("Spine conversion", "Spine 转换", "Spine 変換"), [
+            row(shell, tr("Convert after extracting", "解包后自动转换", "展開後に変換"), ft.Switch(
+                value=app_config.get("convert_after_extract"), on_change=lambda e: _convert_after(shell, bool(e.control.value))),
+                tr("Makes a separate copy; the extracted files stay.", "另存一份副本，不改动解包出的文件。", "別のコピーを作成します。展開したファイルはそのままです。")),
+            row(shell, tr("Target version", "目标版本", "変換先"), ft.Dropdown(
+                value=app_config.get("convert_target"), dense=True, width=180, on_select=lambda e: _convert(shell, "target", e.control.value),
+                options=[ft.DropdownOption(key=v, text=v) for v in dict.fromkeys((*TARGETS, app_config.get("convert_target")))])),
+            row(shell, tr("Format", "格式", "形式"), choice(app_config.get("convert_format"), {"json": "JSON", "skel": ".skel"}, lambda v: _convert(shell, "format", v))),
+            row(shell, tr("Also make a .spine project", "同时生成 .spine 工程", ".spine プロジェクトも作成"), ft.Switch(
+                value=app_config.get("convert_project"), disabled=not json_format, on_change=lambda e: _convert(shell, "project", bool(e.control.value))),
+                tr("Needs the official Spine editor and JSON.", "需要官方 Spine 编辑器与 JSON 格式。", "公式の Spine エディターと JSON が必要です。")),
         ]),
     ]
+
+
+def _convert_after(shell, value: bool) -> None:
+    shell.extract.set_convert(value)
+    shell.state.settings_revision += 1
+
+
+def _convert(shell, name: str, value) -> None:
+    getattr(shell.tools.convert, f"set_{name}")(value)
+    shell.state.settings_revision += 1
+
+
+# ── the editor ───────────────────────────────────────────────────────────────
+
+
+def _editor(shell) -> list[ft.Control]:
+    on = app_config.get("recovery")
+    parts = [row(shell, tr("Write recovery points", "定时写入恢复点", "復元ポイントを作成"), _switch(shell, "recovery"),
+                 tr("A copy of the edited model while it has unsaved changes, in case the app ends unexpectedly.",
+                    "模型有未保存修改时定期保存副本，以防意外退出。", "未保存の変更がある間、異常終了に備えてコピーを保存します。"))]
+    if on:
+        parts += [row(shell, tr("Every (seconds)", "间隔（秒）", "間隔（秒）"), _whole(shell, "recovery_interval", 10, 3600)),
+                  row(shell, tr("Points kept per model", "每个模型保留份数", "モデルごとの保存数"), _whole(shell, "recovery_keep", 1, 20))]
+    return [group(shell, tr("Recovery", "工程恢复", "復元"), parts),
+            group(shell, tr("Shortcuts", "快捷键", "ショートカット"), [ft.Container(padding=ft.Padding.symmetric(vertical=Space.SM), content=ShortcutList())])]
+
+
+# ── programs and runtimes ────────────────────────────────────────────────────
+
+
+def _runtimes(shell) -> list[ft.Control]:
+    status = shell.state.runtimes
+    if status is None:
+        return [ft.ProgressBar()]
+    ready = tr("Ready", "可用", "利用可能")
+    live2d = badge(shell, ready, "success") if status.live2d else ft.FilledButton(
+        tr("Set up", "启用", "有効化"), on_click=lambda _e: shell.page.run_task(shell.set_up_live2d))
+    converter = toolchain.spine_converter_library() is not None
+    return [
+        row(shell, "Spine", ft.Row(tight=True, spacing=Space.XS,
+                                    controls=[badge(shell, v, "success" if v in status.spine else "warning") for v in SPINE_VERSIONS])),
+        row(shell, "Live2D Cubism 3–5", live2d, "" if status.live2d else tr(
+            "You accept Live2D's agreements yourself; it needs the official SDK and a C++ compiler for now.",
+            "需本人接受 Live2D 协议。目前还需要官方 SDK 和 C++ 编译器。",
+            "ご自身で Live2D の契約に同意する必要があります。現在は公式 SDK と C++ コンパイラも必要です。")),
+        row(shell, tr("Spine converter", "Spine 转换器", "Spine 変換器"), badge(
+            shell, ready if converter else tr("Missing", "缺失", "なし"), "success" if converter else "error"))]
+
+
+def _programs() -> tuple[tuple[str, str, str, object], ...]:
+    """Setting, name, what it is for, how it is found."""
+    return (
+        ("tool_photoshop", "Photoshop", tr("Opens PSDs", "打开 PSD", "PSD を開く"), toolchain.find_photoshop),
+        ("tool_image_viewer", tr("Picture editor", "图片编辑器", "画像エディター"), tr("Opens textures; otherwise the system chooses", "打开贴图，未设置时使用系统默认程序",
+                                                                       "テクスチャを開く（未設定ならシステムの既定）"), toolchain.find_image_editor),
+        ("tool_archive", "7-Zip", tr("7Z and RAR archives", "7Z 与 RAR 压缩包", "7Z・RAR アーカイブ"), toolchain.find_archive_extractor),
+        ("tool_ffmpeg", "FFmpeg", tr("MP4 and WebM exports", "导出 MP4 与 WebM", "MP4・WebM の書き出し"), toolchain.find_ffmpeg),
+        ("tool_assetstudio", "AssetStudioModCLI", tr("Live2D in Unity files", "Unity 资源中的 Live2D", "Unity ファイル内の Live2D"), toolchain.find_assetstudio_cli),
+        ("tool_spine_editor", tr("Spine editor", "Spine 编辑器", "Spine エディター"), tr("Makes .spine projects", "生成 .spine 工程", ".spine プロジェクトの作成"), toolchain.find_spine_editor),
+        ("tool_cubism_core", "Cubism Core", tr("Reads Live2D models for editing; normally the runtime's own", "编辑时读取 Live2D 模型，默认使用运行时自带的",
+                                               "編集時に Live2D モデルを読む（通常はランタイム付属）"), toolchain.find_cubism_core),
+    )
+
+
+@ft.component
+def Programs():
+    shell = use_shell()
+    extract, _ = ft.use_state(shell.extract.state)
+    found, set_found = ft.use_state(None)
+    run = shell.page.run_task
+    programs = _programs()
+
+    async def look() -> None:
+        set_found(await asyncio.to_thread(lambda: {key: find() for key, _name, _use, find in programs}))
+
+    ft.use_effect(look, [shell.state.settings_revision, extract.installing is None])
+    rows: list[ft.Control] = []
+    for key, name, use, _find in programs:
+        chosen, path = app_config.get(key), (found or {}).get(key)
+        if found is None:
+            mark = ft.ProgressRing(width=Size.ICON_SM, height=Size.ICON_SM)
+        elif path is not None:
+            mark = badge(shell, tr("Chosen", "已指定", "指定済み") if chosen else tr("Found", "已找到", "検出済み"), "success", str(path))
+        elif chosen:
+            mark = badge(shell, tr("Not there", "路径无效", "見つかりません"), "error", chosen)
+        else:
+            mark = badge(shell, tr("System's choice", "系统默认", "システム既定") if key == "tool_image_viewer" else tr("Not found", "未找到", "未検出"), "info")
+        parts: list[ft.Control] = [mark]
+        if key == "tool_assetstudio" and found is not None and (path is None or extract.installing is not None) and not chosen:
+            parts.append(ft.ProgressRing(value=extract.installing, width=Size.ICON_LG, height=Size.ICON_LG) if extract.installing is not None else ft.TextButton(
+                tr("Download", "下载", "ダウンロード") + f" {sum(i.size for _n, i in tool_install.missing()) // 1_000_000} MB", icon=AppIcon.DOWNLOAD,
+                on_click=lambda _e: run(shell.extract.install_tools)))
+        parts.append(ft.IconButton(icon=AppIcon.FOLDER, tooltip=tr("Choose", "选择", "選択"), on_click=lambda _e, k=key, n=name: run(shell.pick_program, k, n)))
+        parts.append(ft.IconButton(icon=AppIcon.UNDO, tooltip=tr("Find it automatically", "恢复自动查找", "自動検出に戻す"), disabled=not chosen,
+                                   on_click=lambda _e, k=key: shell.set_setting(k, "")))
+        rows.append(row(shell, name, ft.Row(tight=True, spacing=Space.XS, controls=parts), use + (f"\n{path}" if path else "")))
+    steam = app_config.get("steam_path")
+    rows.append(row(shell, "Steam", ft.Row(tight=True, spacing=Space.XS, controls=[
+        ft.IconButton(icon=AppIcon.FOLDER, tooltip=tr("Choose", "选择", "選択"), on_click=lambda _e: run(shell.pick_steam)),
+        ft.IconButton(icon=AppIcon.UNDO, tooltip=tr("Find it automatically", "恢复自动查找", "自動検出に戻す"), disabled=not steam,
+                      on_click=lambda _e: shell.set_setting("steam_path", ""))]),
+        tr("Workshop packages", "创意工坊资源包", "ワークショップのパッケージ") + (f"\n{steam}" if steam else "")))
+    return group(shell, tr("Optional programs", "可选程序", "任意のプログラム"), rows)
+
+
+def _program_page(shell) -> list[ft.Control]:
+    return [group(shell, tr("Runtimes", "运行时", "ランタイム"), _runtimes(shell)), Programs()]
+
+
+def _about(shell) -> list[ft.Control]:
+    run = shell.page.run_task
+    reveal = ft.IconButton(icon=AppIcon.REVEAL, tooltip=tr("Open the folder", "打开文件夹", "フォルダーを開く"), on_click=lambda _e: run(shell.reveal, app_data_dir()))
+    return [
+        group(shell, tr("About", "关于", "情報"), [
+            row(shell, f"Fuwamado {__version__}"),
+            row(shell, tr("Data folder", "数据文件夹", "データフォルダー"), reveal, hint=str(app_data_dir())),
+        ]),
+        group(shell, tr("Made with", "所用组件", "使用しているもの"), [
+            row(shell, "Spine Runtimes", hint=tr("© Esoteric Software. Using them needs a Spine license of your own.", "© Esoteric Software，使用须持有自己的 Spine 许可。",
+                                                 "© Esoteric Software。利用にはご自身の Spine ライセンスが必要です。")),
+            row(shell, "Live2D Cubism SDK", hint=tr("© Live2D Inc. Not part of the app; you set it up under its agreements.", "© Live2D Inc. 不随软件分发，由本人按其协议启用。",
+                                                    "© Live2D Inc. 本アプリには含まれず、契約に基づきご自身で有効化します。")),
+            row(shell, "SpineSkeletonDataConverter", hint=tr("© wang606, PolyForm Noncommercial 1.0.0: not for commercial use.", "© wang606，PolyForm Noncommercial 1.0.0，不可用于商业用途。",
+                                                             "© wang606、PolyForm Noncommercial 1.0.0（商用不可）。")),
+            row(shell, "AssetStudioModCLI", hint=tr("MIT. Downloaded from its publisher when you ask for it.", "MIT 许可，按需从发布者处下载。", "MIT。必要なときに配布元からダウンロードします。")),
+        ]),
+    ]
+
+
+@ft.component
+def SettingsPage():
+    shell = use_shell()
+    ft.use_state(shell.library.state)
+    section = shell.state.settings_section
+    tabs = choice(section, {GENERAL: tr("General", "通用", "一般"), RESULTS: tr("Results", "输出与转换", "出力と変換"), EDITOR: tr("Editor", "编辑器", "エディター"),
+                            PROGRAMS: tr("Programs", "运行时与程序", "プログラム"), ABOUT: tr("About", "关于", "情報")},
+                  lambda v: setattr(shell.state, "settings_section", v))
+    groups = {GENERAL: _general, RESULTS: _results, EDITOR: _editor, PROGRAMS: _program_page, ABOUT: _about}[section](shell)
     return page_frame(shell, tr("Settings", "设置", "設定"), ft.ListView(
-        expand=True, spacing=Space.XL, padding=ft.Padding.only(bottom=Space.XXL), controls=groups),
-        max_width=Size.FORM_MAX_WIDTH + 2 * state.layout.page_padding)
+        key=section, expand=True, spacing=Space.XL, padding=ft.Padding.only(bottom=Space.XXL), controls=groups),
+        below=ft.Row(controls=[tabs], scroll=ft.ScrollMode.AUTO), max_width=Size.FORM_MAX_WIDTH + 2 * shell.state.layout.page_padding)
+

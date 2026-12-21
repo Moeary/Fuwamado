@@ -19,6 +19,7 @@ from ..routes import LIBRARY
 class AppState:
     layout: LayoutState = field(default_factory=lambda: LayoutState(1280, 800))
     destination: str = LIBRARY
+    settings_section: str = "general"
     language: str = "zh"
     theme_mode: str = "auto"
     brightness: str = "light"  # what shows now; "auto" follows the system

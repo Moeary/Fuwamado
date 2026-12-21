@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import flet as ft
 
+from ...config import app_config
 from .convert import ConvertStore
 from .mcp import McpStore
 from .mod import ModStore
@@ -31,6 +32,13 @@ class ToolsStore:
         self.state.tool = tool
         if tool == MOD:
             self.mod.refresh()
+
+    def follow_output(self, settings) -> None:
+        """The folder for results changed."""
+        self.psd.state.output = settings.get_output_dir("psd")
+        if not app_config.get("mcp_workspace") and not self.mcp.active:
+            self.mcp.state.workspace = settings.get_output_dir("animations")
+        self.mod.refresh()
 
     async def close(self) -> None:
         for store in (self.convert, self.mod, self.psd):

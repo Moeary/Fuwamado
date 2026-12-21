@@ -26,8 +26,16 @@ DEFAULTS: dict[str, str] = {
     "save_selection": "Mod+Alt+S",
     "shared": "U",
     "key_slot": "Shift+K",
+    "clear_slot_key": "Mod+Delete",
     "raise_slot": "Alt+Arrow Up",
     "lower_slot": "Alt+Arrow Down",
+    "export_selection": "Mod+Shift+E",
+    "tab_1": "1",
+    "tab_2": "2",
+    "tab_3": "3",
+    "zoom_in": "Mod+=",
+    "zoom_out": "Mod+-",
+    "zoom_fit": "Mod+0",
 }
 MODIFIERS = ("Mod", "Alt", "Shift")
 _NAMES = {" ": "Space", "Backspace": "Delete", "Numpad Enter": "Enter"}  # a Mac's Delete key is Backspace
@@ -44,6 +52,11 @@ def spell(key: str, *, shift: bool = False, ctrl: bool = False, alt: bool = Fals
 def table(custom: Mapping[str, str]) -> dict[str, str]:
     """Every action's shortcut; an empty one is off."""
     return {action: str(custom.get(action, default)) for action, default in DEFAULTS.items()}
+
+
+def changed(custom: Mapping[str, str], action: str, keys: str) -> dict[str, str]:
+    """``custom`` with one action's shortcut set, without what equals the default."""
+    return {a: k for a, k in {**custom, action: keys}.items() if a in DEFAULTS and k != DEFAULTS[a]}
 
 
 def find(pressed: str, custom: Mapping[str, str]) -> str:

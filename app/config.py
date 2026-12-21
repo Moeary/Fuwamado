@@ -19,6 +19,7 @@ _log = logging.getLogger(__name__)
 
 THEME_MODES = ("auto", "light", "dark")
 LANGUAGES = ("zh", "en", "ja")
+TEXT_SCALES = (0.9, 1.0, 1.1, 1.2)
 RENDER_FPS = (24, 30, 60)
 RENDER_SCALES = (1.0, 1.5, 2.0)
 BACKDROPS = ("theme", "checker", "black", "white", "green")
@@ -26,6 +27,8 @@ BACKDROPS = ("theme", "checker", "black", "white", "green")
 DEFAULTS: dict[str, Any] = {
     "language": "zh",
     "theme_mode": "auto",
+    "text_scale": 1.0,
+    "startup_page": "library",
     "rail_extended": True,
     "library_sort": "name",
     "render_fps": 60,
@@ -64,6 +67,8 @@ CHOICES: dict[str, tuple] = {
     "language": LANGUAGES,
     "theme_mode": THEME_MODES,
     "library_sort": ("name", "recent", "added"),
+    "text_scale": TEXT_SCALES,
+    "startup_page": ("library", "viewer", "editor", "extract", "tools"),
     "render_fps": RENDER_FPS,
     "render_scale": RENDER_SCALES,
     "backdrop": BACKDROPS,

@@ -39,6 +39,15 @@ def font_platform(platform: ft.PagePlatform | None) -> str:
     return "linux"
 
 
+_text_scale = 1.0
+
+
+def set_text_scale(scale: float) -> None:
+    """Every size of ``text_style`` from now on; the caller builds the themes and the page again."""
+    global _text_scale
+    _text_scale = scale
+
+
 def text_style(
     role: TypeRole,
     *,
@@ -47,7 +56,7 @@ def text_style(
     family: str | None = None,
 ) -> ft.TextStyle:
     return ft.TextStyle(
-        size=role.size,
+        size=round(role.size * _text_scale, 1),
         weight=_WEIGHTS[role.weight],
         height=role.line_height,
         color=color,

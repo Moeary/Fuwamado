@@ -18,6 +18,7 @@ from ..core import runtimes
 from ..core.animation_render import safe_name
 from ..i18n import current_language, tr
 from ..studio.animation_export import SUFFIXES
+from ..studio.settings_manager import SettingsManager
 from . import routes
 from .editing import Editing
 from .layout import LayoutState
@@ -30,7 +31,7 @@ from .stores.jobs import REFUSED
 from .stores.library import LibraryStore
 from .stores.tools import ToolsStore
 from .stores.viewer import READY, ViewerStore
-from .theme import apply_theme, resolve_mode
+from .theme import apply_theme, resolve_mode, set_text_scale
 from .tooling import Tooling
 
 _log = logging.getLogger(__name__)
@@ -44,7 +45,9 @@ class Shell:
         self.page = page
         if language_override:
             app_config.set("language", language_override)
+        set_text_scale(app_config.get("text_scale"))
         self.state = AppState(
+            destination=app_config.get("startup_page"),
             layout=LayoutState(*size, app_config.get("rail_extended")),
             language=current_language(),
             theme_mode=theme_override or app_config.get("theme_mode"),
@@ -56,6 +59,7 @@ class Shell:
         self.editing = Editing(self)
         self.tools = ToolsStore(self)
         self.tooling = Tooling(self)
+        self.key_catcher = None  # gets the next pressed key while a shortcut is being recorded
         self.typing = False  # a text field has the focus: letters are text, not shortcuts
         self._resize: asyncio.TimerHandle | None = None
         self._size = (0.0, 0.0)
@@ -154,6 +158,14 @@ class Shell:
         if folder := await pickers.pick_folder(tr("Save results in", "选择输出文件夹", "出力先")):
             self.extract.set_output(folder)
 
+    async def pick_output_root(self) -> None:
+        if folder := await pickers.pick_folder(tr("Folder for results", "选择输出目录", "出力フォルダー")):
+            self.set_output_root(folder)
+
+    async def pick_program(self, key: str, name: str) -> None:
+        if paths := await pickers.pick_files(name, multiple=False):
+            self.set_setting(key, paths[0])
+
     async def pick_steam(self) -> None:
         if folder := await pickers.pick_folder(tr("Steam's folder", "选择 Steam 文件夹", "Steam のフォルダー")):
             await self.extract.scan_workshop(folder)
@@ -248,6 +260,24 @@ class Shell:
         app_config.set("language", language)
         self.state.language = language
         self.apply_theme()  # the CJK font order follows the language
+
+    def set_text_scale(self, scale: float) -> None:
+        app_config.set("text_scale", scale)
+        set_text_scale(scale)
+        self.state.settings_revision += 1
+        self.apply_theme()
+
+    def set_setting(self, key: str, value) -> None:
+        """A preference that is read where it is used."""
+        app_config.set(key, value)
+        self.state.settings_revision += 1
+
+    def set_output_root(self, folder: str) -> None:
+        """Where results go unless a page says otherwise."""
+        self.set_setting("output_root", folder.strip())
+        root = SettingsManager()
+        self.extract.set_output(root.get_output_dir("extracted"))
+        self.tools.follow_output(root)
 
     def set_rendering(self, key: str, value) -> None:
         """Frame rate or resolution; the open model starts again with it."""

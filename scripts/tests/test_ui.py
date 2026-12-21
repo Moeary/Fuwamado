@@ -2,18 +2,22 @@
 import asyncio
 import gc
 import unittest
+from pathlib import Path
 
 from isolation import isolate
 
 isolate()
 
 import flet as ft
-from pages import PageCase
+from pages import PageCase, walk
 
+from app.config import app_config
 from app.core.models import LibraryEntry
 from app.core.runtimes import RuntimeStatus
 from app.i18n import tr
+from app.presentation import shortcuts
 from app.ui import routes
+from app.ui.components.shortcut_list import labels
 from app.ui.stores.viewer import FAILED, READY
 
 
@@ -37,7 +41,40 @@ class PagesTest(PageCase):
         self.assertIn("no atlas", await self.texts())
         self.shell.state.runtimes = RuntimeStatus(("4.2",), False, "live2d_license_required", "")
         self.shell.select(routes.SETTINGS)
+        self.shell.state.settings_section = "programs"
         self.assertIn("Live2D Cubism 3–5", await self.texts())
+
+    async def test_settings(self):
+        shell = self.shell
+        shell.select(routes.SETTINGS)
+        for section, text in (("general", tr("Text size", "文字大小", "")), ("results", tr("Folder for results", "输出目录", "")),
+                              ("programs", "FFmpeg"), ("about", tr("Data folder", "数据文件夹", ""))):
+            shell.state.settings_section = section
+            self.assertIn(text, await self.texts(), section)
+        shell.set_output_root("/results")
+        self.assertEqual((Path(shell.extract.state.output), Path(shell.tools.psd.state.output)), (Path("/results/extracted"), Path("/results/psd")))
+        shell.set_output_root("")
+
+    async def test_recording_a_shortcut(self):
+        shell = self.shell
+        self.assertEqual({a for actions in labels().values() for a in actions}, set(shortcuts.DEFAULTS))
+        shell.select(routes.SETTINGS)
+        shell.state.settings_section = "editor"
+        await self.texts()
+        field = next(c for c in walk(self.page.views[0]) if isinstance(c, ft.Container) and c.on_click and getattr(c.content, "value", "") == "Space")
+        field.on_click(None)
+        await self.texts()
+
+        def press(key):
+            shell.editing.on_key(ft.KeyboardEvent(name="keyboard_event", control=self.page, key=key, shift=False, ctrl=False, alt=False, meta=False))
+
+        press("Shift Left")
+        self.assertIsNotNone(shell.key_catcher)
+        press("P")
+        self.assertIn("P", await self.texts())
+        self.assertIsNone(shell.key_catcher)
+        self.assertEqual(app_config.get("shortcuts"), {"play": "P"})
+        shell.set_setting("shortcuts", {})
 
     async def test_player_keeps_its_page_across_renders(self):
         store = self.shell.viewer

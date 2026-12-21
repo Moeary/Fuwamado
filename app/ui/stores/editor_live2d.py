@@ -32,6 +32,7 @@ _log = logging.getLogger(__name__)
 
 PARAMETERS, PARTS, LOOK = "parameters", "parts", "look"
 MOVE, PICK, BOX = "move", "pick", "box"
+SHORTCUT_TABS = ("tab_1", "tab_2", "tab_3")
 VALUES_EVERY = 0.15  # seconds between two updates of the parameter list while playing
 SETTLE_SECONDS = 1.5  # physics hang still on the first pose before an export begins
 
@@ -153,7 +154,9 @@ class Live2DDocument:
             "clear_selection": lambda: self.select(()), "undo_selection": self.undo_selection,
             "redo_selection": self.redo_selection, "shared": self.toggle_shared,
         }
-        if action in known and (state.tab == PARTS or action.startswith("tool_")):
+        if action in SHORTCUT_TABS:
+            self.set_tab((PARAMETERS, PARTS, LOOK)[SHORTCUT_TABS.index(action)])
+        elif action in known and (state.tab == PARTS or action.startswith("tool_")):
             known[action]()
 
     def animations(self) -> dict[str, str]:
