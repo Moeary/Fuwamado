@@ -5,13 +5,15 @@ import flet as ft
 
 from . import routes
 from .components.navigation import build_rail
+from .pages.extract import ExtractPage
 from .pages.library import LibraryPage
 from .pages.settings import SettingsPage
 from .pages.viewer import ViewerPage
 from .shell import Shell
 from .stores.app_state import ShellContext, register_shell
 
-PAGES = {routes.LIBRARY: LibraryPage, routes.VIEWER: ViewerPage, routes.SETTINGS: SettingsPage}
+PAGES = {routes.LIBRARY: LibraryPage, routes.VIEWER: ViewerPage, routes.EXTRACT: ExtractPage,
+         routes.SETTINGS: SettingsPage}
 
 
 @ft.component

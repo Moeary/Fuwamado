@@ -24,6 +24,18 @@ UNITY_SCAN_EXTENSIONS = {
 }
 
 
+UNITY_HEADERS = (b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"UnityArchive\0")
+
+
+def is_unity_bundle(path: Path) -> bool:
+    """By its first bytes: games give bundles any extension, such as ``.ab``, or none."""
+    try:
+        with path.open("rb") as file:
+            return file.read(13).startswith(UNITY_HEADERS)
+    except OSError:
+        return False
+
+
 def detect_source_type(path: str | Path) -> ExtractSourceType:
     source = Path(path)
     if source.is_dir():
@@ -36,7 +48,7 @@ def detect_source_type(path: str | Path) -> ExtractSourceType:
         return ExtractSourceType.LPK
     if suffix == ".wpk":
         return ExtractSourceType.WPK
-    if suffix in UNITY_EXTENSIONS:
+    if suffix in UNITY_EXTENSIONS or is_unity_bundle(source):
         return ExtractSourceType.UNITY
     return ExtractSourceType.UNKNOWN
 
@@ -55,7 +67,7 @@ def scan_package_folder(folder_path: str | Path) -> tuple[list[str], list[str]]:
         suffix = path.suffix.lower()
         if suffix in {".lpk", ".wpk"}:
             files.append(str(path))
-        elif suffix in UNITY_SCAN_EXTENSIONS:
+        elif suffix in UNITY_SCAN_EXTENSIONS or is_unity_bundle(path):
             files.append(str(path))
         elif path.name.lower() == "config.json":
             configs.append(str(path))

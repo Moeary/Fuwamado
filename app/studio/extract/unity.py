@@ -122,6 +122,15 @@ def extract_unity(
                     if log:
                         log("WARNING", warning)
 
+        elif not result.exported_files:
+            return ExtractItemResult(
+                source=source,
+                source_type=ExtractSourceType.UNITY if source.is_file() else ExtractSourceType.FOLDER,
+                success=False,
+                output_dir=result.output_dir,
+                error="No pictures were found in this Unity source.",
+            )
+
         export_kind = (
             "Live2D + Spine" if live2d_export and spine_export
             else "Spine" if spine_export

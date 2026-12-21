@@ -1,3 +1,4 @@
+import json
 import os
 import logging
 import sys
@@ -167,6 +168,15 @@ class SteamIntegration:
                 except Exception as e:
                     logger.debug(f"Could not read workshop info: {e}")
         
+        # The title the package itself carries is better than a number
+        config = os.path.join(item_path, "config.json")
+        try:
+            with open(config, encoding="utf-8-sig") as f:
+                if title := str(json.load(f).get("title") or "").strip():
+                    info['title'] = title
+        except (OSError, ValueError, AttributeError):
+            pass
+
         # Try to find a description file in the item directory
         desc_files = ['description.txt', 'readme.txt', 'info.txt']
         for desc_file in desc_files:

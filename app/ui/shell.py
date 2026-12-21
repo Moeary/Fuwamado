@@ -18,9 +18,10 @@ from ..core import runtimes
 from ..i18n import current_language, tr
 from . import routes
 from .layout import LayoutState
-from .services import pickers
+from .services import desktop, pickers
 from .services.notify import notice
 from .stores.app_state import AppState
+from .stores.extract import ExtractStore
 from .stores.library import LibraryStore
 from .stores.viewer import READY, ViewerStore
 from .theme import apply_theme, resolve_mode
@@ -43,6 +44,7 @@ class Shell:
         )
         self.library = LibraryStore(self)
         self.viewer = ViewerStore(self)
+        self.extract = ExtractStore(self)
         self._resize: asyncio.TimerHandle | None = None
         self._size = (0.0, 0.0)
 
@@ -79,6 +81,30 @@ class Shell:
         folder = await pickers.pick_folder(tr("Add a model folder", "添加模型文件夹", "モデルフォルダーを追加"))
         if folder:
             await self.library.add_folder(folder)
+
+    async def pick_packages(self) -> None:
+        await self.extract.add(await pickers.pick_files(
+            tr("Add packages", "添加资源包", "パッケージを追加")))
+
+    async def pick_package_folder(self) -> None:
+        if folder := await pickers.pick_folder(tr("Add a folder of packages", "添加资源包文件夹", "フォルダーを追加")):
+            if not await self.extract.add([folder]):
+                self.notify("info", tr("Nothing new to extract here", "没有新的可解包内容", "新しいパッケージはありません"), folder)
+
+    async def pick_output(self) -> None:
+        if folder := await pickers.pick_folder(tr("Save results in", "选择输出文件夹", "出力先")):
+            self.extract.set_output(folder)
+
+    async def pick_steam(self) -> None:
+        if folder := await pickers.pick_folder(tr("Steam's folder", "选择 Steam 文件夹", "Steam のフォルダー")):
+            await self.extract.scan_workshop(folder)
+
+    async def reveal(self, path: str | Path) -> None:
+        """Show a file or folder in the system's file manager."""
+        try:
+            await asyncio.to_thread(desktop.reveal, Path(path))
+        except OSError as exc:
+            self.notify("error", tr("Could not open the folder", "无法打开文件夹", "フォルダーを開けません"), str(exc))
 
     async def save_picture(self) -> None:
         if self.viewer.state.phase != READY:

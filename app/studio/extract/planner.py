@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.studio.extract.detector import UNITY_EXTENSIONS, scan_package_folder
+from app.studio.extract.detector import UNITY_EXTENSIONS, is_unity_bundle, scan_package_folder
 from app.studio.extract.models import ExtractSourceType
 from app.studio.extract.package_classifier import (
     PackageContentKind,
@@ -127,7 +127,7 @@ def analyze_file(path: str | Path) -> ExtractTaskPlan:
             note="当前解包页不处理模型 JSON，可去预览/PSD 页面使用",
         )
 
-    if suffix in UNITY_EXTENSIONS:
+    if suffix in UNITY_EXTENSIONS or is_unity_bundle(source):
         probable_live2d = _path_has_live2d_hint(source)
         return ExtractTaskPlan(
             path=source,
