@@ -1,6 +1,6 @@
 # Fuwamado
 
-Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑软件，结构沿用 IwaraTool，功能对应 LpkUnpackerGUI 的 dev 分支。命令见 README.md，一律用 `pixi run`。
+Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑软件，结构沿用 IwaraTool，功能对应 LpkUnpackerGUI 的 dev 分支。命令见 docs/development.md，一律用 `pixi run`。
 
 ## 结构
 
@@ -15,6 +15,8 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - `app/ui`：`shell.py` 统筹，`viewing.py` / `editing.py` 是预览 / 编辑的操作与按键，`stores/` 存状态，`pages/` 与 `components/` 只负责呈现
 - `scripts/tools`：`native.py` 编译 Spine 和版本转换器（`third_party/spine_converter`），`build.py` 打包，`make_icon.py` 由 `docs/fuwamado_icon.png` 生成各处图标；`wasm_native.py`、`wasm.py`、`web_fonts.py` 生成浏览器版
 - `scripts/tests`：先调用 `isolation.isolate()`，不得碰真实数据目录
+- `docs`：`web.md` 网页端，`development.md` 命令、打包与发版，`releases/` 发布说明，`THIRD_PARTY_NOTICES.md` 随成品分发；新增第三方内容时一并更新
+- `.github`：`actions/prepare` 备好原生库与无屏绘图，`actions/site` 构建并启动浏览器版，两个工作流共用；CI 不设置 Live2D
 
 ## 约定
 
@@ -40,6 +42,7 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - 每个播放器是一个独立进程；离开预览页即结束，返回时恢复。
 - Live2D 许可必须由用户本人接受，任何脚本不得代为接受；打包不得包含 Live2D 文件。
   唯一例外是 `build-wasm --live2d`（试验）：可含桥接库与开源 Framework，绝不含 Core。
+- 随成品分发的 macOS 库最低系统版本不得高于 `build.py` 的 `OLDEST_MACOS`；CMake 不指明时会取本机版本。
 - `pixi.toml` 与 `scripts/tools/build.py` 里 `PYPROJECT` 的依赖版本要一起改。
 - 组件返回的控件会被 Flet 冻结：跨渲染保留并更新的控件须继承 `components/kept.py` 的 `Kept`，用 `refresh()` 更新。
 - 从事件打开对话框用 `services/dialogs.component_content(组件, *参数)`，内容才能有自己的状态。

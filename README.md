@@ -2,10 +2,27 @@
 
 ![Fuwamado](docs/fuwamado_logo.png)
 
-用 [Flet](https://flet.dev) 和 [flet-anim](https://github.com/Moeary/flet-anim) 写的 Live2D / Spine 资源工具：解包、预览、轻编辑、PSD 改图与贴图回写。
-功能对应 [LpkUnpackerGUI](https://github.com/Moeary/LpkUnpackerGUI)，核心代码移植自它的 `dev` 分支。
-有桌面版、服务端版（Python 后端，用浏览器访问）和浏览器版（WebAssembly 静态网站，没有后端）。
-已在 macOS（Apple Silicon）上验证，网页端用 Chrome 验证；Windows、Linux 和其他浏览器尚未验证。
+Live2D / Spine 资源工具：解包、预览、轻编辑、PSD 改图与贴图回写。用 [Flet](https://flet.dev) 和 [flet-anim](https://github.com/Moeary/flet-anim) 写成。
+功能对应 [LpkUnpackerGUI](https://github.com/Moeary/LpkUnpackerGUI)，核心代码移植自它的 `dev` 分支。界面有简体中文、English、日本語。
+
+![舞台](docs/screenshot.png)
+
+## 下载
+
+在 [Releases](https://github.com/Moeary/Fuwamado/releases) 取对应的 ZIP，解压后运行：
+
+| 平台 | 文件 | 说明 |
+| --- | --- | --- |
+| Windows x86-64 | `Fuwamado-Windows-amd64-….zip` | 运行 `Fuwamado.exe`。没有代码签名，SmartScreen 可能提示，选“更多信息 → 仍要运行” |
+| macOS 14 及以上，Apple Silicon | `Fuwamado-macOS-arm64-….zip` | 未经 Apple 公证，首次打开被拦下时，到“系统设置 → 隐私与安全性”选“仍要打开” |
+| Linux x86-64 | `Fuwamado-Linux-amd64-….zip` | 在 Ubuntu 24.04 上构建；需要 GTK 3、libmpv 和 OpenGL |
+| 任意静态网站 | `Fuwamado-Web-….zip` | 浏览器版，文件不上传，见[网页端说明](docs/web.md) |
+
+各平台的安装包都由 CI 构建，并在 CI 上实际启动，播放、转换、编辑过一次 Spine 示例模型；人手试用目前只在 macOS 上做过，网页端用 Chrome 试过。
+另有[服务端版](docs/web.md#服务端版)：Python 在自己的服务器上运行，用浏览器访问。
+
+**播放 Live2D 需自行启用。** 安装包不含 Live2D 的任何文件：请从 [Live2D 官网](https://www.live2d.com/en/sdk/download/native/)下载 Cubism SDK for Native，
+在“设置 → 运行时与程序”中点“启用”，本人阅读并接受许可协议。目前这一步还需要本机有 CMake 和 C++ 编译器。Spine 无需设置。
 
 ## 功能
 
@@ -21,104 +38,34 @@
 
 界面随窗口调整：宽窗口的面板在右侧，窄窗口移到舞台下方，可拖动高度或收起；手机宽度时导航移到底部。
 
-舞台顶部的“看 / 改”在预览与编辑之间切换，动作、皮肤和视角随之延续，“看”显示编辑后的样子。编辑器在独立副本上工作，原文件不改动；有修改时定时建立恢复点。界面有简体中文、English、日本語。
+舞台顶部的“看 / 改”在预览与编辑之间切换，动作、皮肤和视角随之延续，“看”显示编辑后的样子。编辑器在独立副本上工作，原文件不改动；有修改时定时建立恢复点。
 
 限制：
 
 - Flet 没有系统文件拖放，请用按钮选择文件。
 - Spine 4.3 只能预览；4.1 / 4.2 会转换为 3.8 副本再编辑，动画效果可能略有差别。
 - Unity 解包需要 AssetStudioModCLI（设置页可下载），视频导出需要 FFmpeg，RAR 和 7Z 需要 7-Zip 或 bsdtar。
+- 手机宽度的网页端没有双指缩放。
+
+请只处理自己有权使用的模型。解包所得的素材仍受原作者的条款约束。
 
 ## 开发
 
-需要 [Pixi](https://pixi.sh)；macOS 还需要 Xcode 命令行工具。
+需要 [Pixi](https://pixi.sh) 和 C++ 编译器（macOS 为 Xcode 命令行工具，Windows 为 Visual Studio 的 C++ 工具）：
 
 ```sh
-pixi run native          # 编译五个 Spine 运行时和版本转换器到 .native（首次需要联网）
+pixi run native          # 编译 Spine 运行时和版本转换器（首次需要联网）
 pixi run samples         # 下载示例模型 Lumi
-pixi run start           # 启动；加 -- --open 路径 直接打开模型
-pixi run test            # 测试；pixi run -e web test web 另含服务端地址的测试
-pixi run check           # 静态检查
-pixi run doctor          # 检查各渲染后端
-pixi run models          # 收集公开示例模型到 .models，部分测试会用到
-pixi run cli 包 目录      # 命令行解包 LPK / WPK；加 -c config.json
+pixi run start           # 启动
 ```
 
-### Live2D
+其余命令、打包与发版见 [docs/development.md](docs/development.md)。
 
-Live2D 的 SDK 受其自身许可约束，仓库和安装包都不包含它。请自行从
-[Live2D 官网](https://www.live2d.com/en/sdk/download/native/)下载 Cubism SDK for Native，
-本人阅读并接受许可协议后运行：
+## 许可
 
-```sh
-pixi run native-live2d --sdk 路径/CubismSdkForNative-5-r.x.zip
-```
+本项目自身的代码尚未选定许可证。随附的第三方部分各有条款，完整清单见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)，其中要紧的是：
 
-## 网页端
-
-| | 服务端版 | 浏览器版 |
-| --- | --- | --- |
-| 运行位置 | Python 在服务器上，画面传到浏览器 | 全部在浏览器里，文件不上传 |
-| Spine 预览、编辑、转换 | ✓ | ✓ |
-| Live2D 预览与编辑 | ✓（服务器上须已启用 Live2D 运行时） | 试验性，须用 `--live2d` 构建并自备 Cubism Core |
-| LPK / WPK 解包、PSD 工程回写 | ✓ | ✓ |
-| Unity 解包、RAR / 7Z、视频导出 | ✓（需要相应程序） | —（可导出 GIF / WebP / PNG 序列） |
-| 动画 MCP、官方 Spine 编辑器工程 | — | — |
-| 数据保存 | 服务器的数据目录 | 本浏览器的 IndexedDB，清除网站数据会一并删除 |
-
-两者都通过上传读取文件，结果以下载提供（文件夹打包为 ZIP）。一次性打开的文件和结果保留两天后清理，资源库里的模型保留到移除为止。
-
-### 服务端版
-
-```sh
-pixi run serve                                 # 只在本机监听 http://127.0.0.1:8550
-pixi run serve --root ~/Models --host 0.0.0.0  # 允许网页打开服务器上的文件夹，并对外监听
-```
-
-启动后用终端显示的带令牌的地址访问；环境变量 `FUWAMADO_TOKEN` 可固定令牌（至少 16 个字符）。
-它面向单人或互信的小组：持有令牌的人共用同一个资源库和设置，也能读取 `--root` 指定的文件夹。
-连接本身不加密，对外使用时请放在 HTTPS 反向代理之后，或走 SSH 隧道。反向代理须保留 `Host` 头并支持 WebSocket。
-关闭标签页后渲染进程立即结束，会话保留 10 分钟；未保存的修改会成为恢复点。
-
-### 浏览器版
-
-```sh
-pixi run native-wasm     # 把五个 Spine 运行时和转换器编译成 WebAssembly（首次需要联网）
-pixi run build-wasm      # 生成 dist/web 和 ZIP；放在子目录时加 --base-url /目录/
-```
-
-把 `dist/web` 放到任意静态网站即可，须用 HTTPS 或 localhost，不能直接双击 `index.html`。浏览器须支持 WebGL 2。
-同时打开两个标签页时，只有先打开的会保存数据，另一个会提示。
-
-#### Live2D（试验）
-
-默认生成的网站不含任何 Live2D 内容。需要时加上桥接库（flet-anim 的桥接代码与 Live2D 开源的 Cubism Framework）：
-
-```sh
-pixi run native-wasm --live2d   # 须已在本机接受 Live2D 协议（见上文 native-live2d）
-pixi run build-wasm --live2d    # ZIP 名称带 -live2d
-```
-
-Cubism Core 不在网站里，由每位使用者自备：从 [Live2D 官网](https://www.live2d.com/en/sdk/download/web/)下载 Cubism SDK for Web，
-在“设置 → 运行时与程序 → Live2D”中阅读并接受协议，再选择 `Core/live2dcubismcore.min.js`。文件只保存在自己的浏览器里，可随时移除。
-公开发布带桥接库的网站前，须先向 Live2D 确认发布许可。
-
-公开发布前请看下方的许可提醒：网站里含有 Spine 运行时和非商业许可的转换器。
-
-## 打包
-
-```sh
-pixi run build           # 当前平台；产物在 dist/
-```
-
-需要 Flutter 和 Xcode（macOS）。脚本会检查架构、确认不含 Live2D 文件，并启动成品，实际播放、转换、编辑一次 Lumi，再启动 PSD 与 MCP 子进程。
-产物只有临时签名，未经公证。
-
-## 许可提醒
-
-分发包含 Spine 运行时的程序须遵守 [Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license)；
-公开发布支持 Live2D 的程序前，请先确认 Live2D 的发布许可条款。
-
-内置的 Spine 版本转换器（`third_party/spine_converter`）采用 PolyForm Noncommercial 许可，**不得用于商业用途**。
-LPK 解包代码源自 [ihopenot/LpkUnpacker](https://github.com/ihopenot/LpkUnpacker)，该项目没有声明许可证，公开发布前请先确认。
-示例模型各有自己的使用条款，不随仓库分发。
+- **不得用于商业用途**：内置的 Spine 版本转换器采用 PolyForm Noncommercial 许可。
+- **Spine Runtimes**：© Esoteric Software，使用者须持有自己的 [Spine Editor 许可](https://esotericsoftware.com/spine-runtimes-license)。
+- **Live2D**：不随仓库和安装包分发，由使用者自行取得并接受其许可。本项目与 Live2D Inc.、Esoteric Software 均无从属关系。
+- LPK 解包代码源自 [ihopenot/LpkUnpacker](https://github.com/ihopenot/LpkUnpacker)，该项目没有声明许可证。
