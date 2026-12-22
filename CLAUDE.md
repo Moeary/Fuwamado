@@ -6,11 +6,14 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 
 - `main.py`：入口与开发参数（`--open --add-folder --route --viewport --theme --lang --shot`）
 - `app/core`：扫描、资源库（SQLite）、缩略图、运行时状态；不得导入 flet 或 ui
+- `app/edition.py`：区分桌面版、服务端版、浏览器版；界面差异都问它，不另设判断
+- `app/server`：服务端版（`pixi run serve`）：令牌守卫、上传下载地址、发送文件夹的 `send.html`
+- `app/wasm`：浏览器版入口、WebGL 适配、进程内渲染、IndexedDB 存储；只在 Pyodide 中导入
 - `app/studio`：从 LpkUnpackerGUI 移植的核心（无 Qt），保持原样以便对照上游；ruff 规则放宽
 - `app/live2d`、`app/spine`：编辑器用的渲染器，由 flet-anim 在独立进程按模块路径载入
 - `app/presentation`：纯计算（筛选排序、视图变换）；不得导入 flet
 - `app/ui`：`shell.py` 统筹，`stores/` 存状态，`pages/` 与 `components/` 只负责呈现
-- `scripts/tools`：`native.py` 编译 Spine 和版本转换器（`third_party/spine_converter`），`build.py` 打包，`make_icon.py` 画占位图标
+- `scripts/tools`：`native.py` 编译 Spine 和版本转换器（`third_party/spine_converter`），`build.py` 打包，`make_icon.py` 画占位图标；`wasm_native.py`、`wasm.py`、`web_fonts.py` 生成浏览器版
 - `scripts/tests`：先调用 `isolation.isolate()`，不得碰真实数据目录
 
 ## 约定
@@ -34,4 +37,10 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - 绑定某个模型的组件要接收 `doc`，在 `store.doc is not doc` 时返回空容器。
 - `ft.Text(selectable=True, max_lines=N)` 总占 N 行高，不要并用；`page.on_keyboard_event` 不报告单独的修饰键。
 - 打包后子进程只能经 `app/studio/paths.python_command` 启动：成品的可执行文件不认 `-m`。
+- 网页端没有本机路径：选文件、选文件夹、选输出、显示结果一律经 `services/pickers.py` 和 `Shell.saved/reveal`。
+- 服务端每个标签页有自己的 `Shell`；不要用模块级变量存界面状态，取当前的用 `use_shell()`。
+- 浏览器版没有 `ssl`、子进程和线程：这些模块在函数内导入，`asyncio.to_thread` 被换成原地执行。
+- Pyodide 里 JS 的 `null` 是 `jsnull`，不是 `None`，用真假判断。
+- Flutter 网页版不能用系统字体，中日韩字形由 `web_fonts.py` 下载后随站点提供。
+- 网页端的临时结果用 `core/results.py` 的 `results_dir`；写进数据目录的内容会占用浏览器存储。
 - Stack 里的画布要写 left/top/right/bottom=0。
