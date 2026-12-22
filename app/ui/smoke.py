@@ -48,6 +48,19 @@ async def _play(shell, model: str) -> dict:
     }
 
 
+async def _desktop(shell) -> dict:
+    """The model in a window of its own, which a build draws with itself instead of a downloaded client."""
+    store = shell.desktop
+    async with asyncio.timeout(TIMEOUT):
+        await store.put()
+    if not store.state.pets:
+        raise RuntimeError("The model did not get onto the desktop")
+    window = next(iter(store._windows.values()))
+    shown = {"size": list(window.size), "drawn": any((await window.player.flush(timeout=TIMEOUT)).pixels)}
+    await store.dismiss()
+    return shown
+
+
 async def _edit(shell, model: str, folder: Path) -> dict:
     from ..studio.spine_converter import convert_spine
 
@@ -99,6 +112,7 @@ async def run(shell, target: Path) -> None:
     try:
         if model := os.environ.get("FUWAMADO_SMOKE_MODEL"):
             report["model"] = await _play(shell, model)
+            report["desktop"] = await _desktop(shell)
             with tempfile.TemporaryDirectory() as folder:
                 report["editor"] = await _edit(shell, model, Path(folder))
                 report["helpers"] = await _helpers(Path(folder))

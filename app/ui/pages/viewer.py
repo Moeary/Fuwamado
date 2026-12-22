@@ -14,6 +14,7 @@ from ...core.models import IMAGE, LIVE2D, SPINE
 from ...i18n import tr
 from ...presentation.viewport import STEP
 from .. import routes
+from ..components.desktop_dialog import show_desktop
 from ..components.export_dialog import show_export
 from ..components.filmstrip import Filmstrip
 from ..components.form import badge, hint, note, reveal_look, text_input
@@ -145,6 +146,10 @@ def _more(shell, off: bool) -> ft.Control:
         item(hint(tr("Zoom in", "放大", "拡大"), "zoom_in"), AppIcon.ZOOM_IN, lambda: store.zoom(STEP)),
         item(hint(tr("Zoom out", "缩小", "縮小"), "zoom_out"), AppIcon.ZOOM_OUT, lambda: store.zoom(1 / STEP)),
         ft.PopupMenuItem()]
+    if shell.desktop.offered():
+        items.append(item(tr("Put on the desktop", "放到桌面", "デスクトップに置く"), AppIcon.DESKTOP, lambda: run(shell.desktop.put)))
+        if count := len(shell.desktop.state.pets):
+            items.append(item(tr(f"Models on the desktop ({count})…", f"桌面上的模型（{count}）…", f"デスクトップのモデル（{count}）…"), None, lambda: show_desktop(shell)))
     if state.kind == SPINE and not state.edited:
         items.append(item(tr("Convert to another Spine version…", "转换为其他 Spine 版本…", "別の Spine バージョンに変換…"), AppIcon.CONVERT,
                           lambda: run(shell.viewing.convert)))
@@ -337,6 +342,7 @@ def ViewerPage():
     shell = use_shell()
     store = shell.viewer
     state, _ = ft.use_state(store.state)
+    ft.use_state(shell.desktop.state)
     workbench = use_workbench()
     run = shell.page.run_task
     if state.phase == EMPTY:

@@ -29,6 +29,7 @@ from .services import desktop, pickers, transfer
 from .services.dialogs import confirm, dialog_open
 from .services.notify import notice
 from .stores.app_state import AppState, forget_shell
+from .stores.desktop import DesktopStore
 from .stores.editor import EditorStore
 from .stores.extract import ExtractStore
 from .stores.jobs import REFUSED
@@ -60,6 +61,7 @@ class Shell:
         self.library = LibraryStore(self)
         self.viewer = ViewerStore(self)
         self.viewing = Viewing(self)
+        self.desktop = DesktopStore(self)
         self.extract = ExtractStore(self)
         self.editor = EditorStore(self)
         self.editing = Editing(self)
@@ -82,6 +84,7 @@ class Shell:
             return
         await self.editor.close()
         await self.tools.close()
+        await self.desktop.dismiss()
         player = await self.viewer.close()
         try:
             await self.library.close()

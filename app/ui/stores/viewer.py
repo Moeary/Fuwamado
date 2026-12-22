@@ -75,6 +75,18 @@ class ViewerState:
     schemes: tuple[Scheme, ...] = ()  # saved for this model
 
 
+def react(player, actions: tuple[anim.Action, ...], action: int | None, hit: dict) -> bool:
+    """Answer a click on the model with a motion made for it, if it has one; then ``action`` goes on."""
+    if not (hit.get("drawables") or hit.get("slot")):
+        return False
+    places = [*hit.get("areas", ()), *hit.get("boxes", ()), *filter(None, (hit.get("slot"), hit.get("bone")))]
+    fitting = motions.answers(actions, places, action)
+    if fitting:
+        motion = actions[random.choice(fitting)].motion
+        player.play_once(*(motion if isinstance(motion, tuple) else (motion,)), then=actions[action].motion if action is not None else None)
+    return bool(fitting)
+
+
 class Carried(NamedTuple):
     """What a model goes on with when it moves between the preview and the editor."""
 
@@ -101,6 +113,7 @@ class ViewerStore(StageStore):
         self.schemes = Schemes(app_data_dir() / "schemes.json")
         self.held: dict[str, float] = {}
         self._carried: Carried | None = None
+        self._dress: Callable | None = None  # gives a player the look of an edited model
         self.panels: Panels | None = None
         self._generation = 0
         self._source: Source | None = None
@@ -251,8 +264,7 @@ class ViewerStore(StageStore):
             player = EditorLive2D(model.path, **options)
         else:
             player = EditorSpine(model.path, atlas=list(model.atlas) or None, **options)
-        if self._dress is not None:
-            self._dress(player)
+        self.dress(player)
         language = "zh" if current_language() == "zh" else "en"
         self.view = Viewport()
         self.player = player
@@ -268,6 +280,11 @@ class ViewerStore(StageStore):
         self._stretch()
         if self._carried is not None:
             self._show(self._carried.view)
+
+    def dress(self, copy: anim.Spine | anim.Live2D) -> None:
+        """Give a copy of the player what the files of an edited model cannot hold."""
+        if self._dress is not None:
+            self._dress(copy)
 
     def _drop_player(self) -> None:
         if self.player is not None:
@@ -369,15 +386,8 @@ class ViewerStore(StageStore):
 
     def _hit(self, event: anim.AnimationEvent, generation: int) -> None:
         """A click on the model plays a motion made for it once, then the chosen one goes on."""
-        hit, state = event.data, self.state
-        if generation != self._generation or "react_to_clicks" not in state.effects or not (hit.get("drawables") or hit.get("slot")):
-            return
-        places = [*hit.get("areas", ()), *hit.get("boxes", ()), *filter(None, (hit.get("slot"), hit.get("bone")))]
-        fitting = motions.answers(state.actions, places, state.action)
-        if fitting:
-            motion = state.actions[random.choice(fitting)].motion
-            base = state.actions[state.action].motion if state.action is not None else None
-            self.player.play_once(*(motion if isinstance(motion, tuple) else (motion,)), then=base)
+        state = self.state
+        if generation == self._generation and "react_to_clicks" in state.effects and react(self.player, state.actions, state.action, event.data):
             state.paused = False
 
     def toggle_mirror(self) -> None:

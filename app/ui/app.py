@@ -4,6 +4,7 @@ from __future__ import annotations
 import flet as ft
 
 from .. import edition
+from ..paths import is_packaged
 from . import routes
 from .components.navigation import build_bar, build_rail
 from .pages.editor import EditorPage
@@ -12,6 +13,7 @@ from .pages.library import LibraryPage
 from .pages.settings import SettingsPage
 from .pages.tools import ToolsPage
 from .pages.viewer import ViewerPage
+from .services import own_client
 from .shell import Shell
 from .stores.app_state import ShellContext, register_shell
 
@@ -49,6 +51,9 @@ def mount(page: ft.Page, *, size: tuple[float, float], theme_override: str = "",
     if edition.remote():
         page.update()
         return shell
+
+    if is_packaged():
+        own_client.use()
 
     async def on_window_event(event: ft.WindowEvent) -> None:
         if event.type == ft.WindowEventType.CLOSE:
