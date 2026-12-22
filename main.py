@@ -15,6 +15,8 @@ Development options:
 
 ``FUWAMADO_SMOKE_REPORT=FILE`` runs the start-up check of scripts/tools/build.py
 (app/ui/smoke.py) instead; packaged apps do not pass arguments on every platform.
+
+The same file starts the browser edition (app/wasm); the server edition is ``python -m app.server``.
 """
 from __future__ import annotations
 
@@ -23,6 +25,10 @@ import asyncio
 import os
 import sys
 from pathlib import Path
+
+if sys.platform == "emscripten":  # the browser edition: set before app/paths.py is read
+    os.environ.setdefault("FUWAMADO_DATA_DIR", "/data")
+    os.environ.setdefault("FUWAMADO_TEMP_DIR", "/tmp/fuwamado")
 
 from app import bootstrap
 
@@ -87,4 +93,9 @@ async def main(page: ft.Page) -> None:
 
 
 if __name__ == "__main__":
-    anim.run_desktop(main)
+    if sys.platform == "emscripten":
+        from app.wasm import start
+
+        start.run()
+    else:
+        anim.run_desktop(main)
