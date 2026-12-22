@@ -9,7 +9,7 @@ Live2D / Spine 资源工具：解包、预览、轻编辑、PSD 改图与贴图�
 
 ## 下载
 
-在 [Releases](https://github.com/Moeary/Fuwamado/releases) 取对应的 ZIP，解压后运行：
+在 [Releases](https://github.com/Moeary/Fuwamado/releases) 取对应的 ZIP，解压到单独的文件夹后运行：
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
