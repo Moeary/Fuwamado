@@ -62,7 +62,7 @@ def animation_mcp_launch(
     validate_mcp_port(port)
     command, *args = python_command("mcp_server", "--workspace", str(root))
     if is_packaged():  # an MCP client starts it without the environment the app gives its own children
-        env = {name: os.environ[name] for name in ("PYTHONHOME", "PYTHONPATH", "FLET_PLATFORM") if name in os.environ}
+        env = {name: os.environ[name] for name in ("PYTHONHOME", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "FLET_PLATFORM") if name in os.environ}
     else:
         args.remove("-u")
         env = {"PYTHONPATH": os.pathsep.join(filter(None, (str(BUNDLE_ROOT), os.environ.get("PYTHONPATH"))))}

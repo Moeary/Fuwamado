@@ -26,10 +26,11 @@ class McpLaunchTests(unittest.TestCase):
 
     def test_packaged_configuration_uses_service_mode(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.dict("os.environ", {"FLET_PLATFORM": "macos", "PYTHONHOME": "/app/python"}):
+            with patch.dict("os.environ", {"FLET_PLATFORM": "macos", "PYTHONHOME": "/app/python", "PYTHONDONTWRITEBYTECODE": "1"}):
                 config = animation_mcp_config(directory)["mcpServers"]["live2d-spine-animation"]
             self.assertTrue(config["args"][2].startswith("from multiprocessing.spawn import spawn_main"))
             self.assertEqual(config["env"]["PYTHONHOME"], "/app/python")
+            self.assertEqual(config["env"]["PYTHONDONTWRITEBYTECODE"], "1")  # or it breaks the macOS app's signature
 
     def test_packaged_children_read_pth_files(self):
         """pywin32, which MCP needs on Windows, is found by one."""

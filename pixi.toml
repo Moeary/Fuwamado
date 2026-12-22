@@ -1,6 +1,6 @@
 [workspace]
 name = "Fuwamado"
-version = "0.1.0"
+version = "0.1.1"
 description = "Live2D and Spine model library and previewer for the desktop"
 authors = ["Moeary"]
 channels = ["conda-forge"]

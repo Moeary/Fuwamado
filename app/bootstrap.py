@@ -26,6 +26,9 @@ def prepare_environment(environ=os.environ) -> None:
             environ.setdefault("PIXI_PROJECT_ROOT", str(ROOT))
         return
     environ.pop("PIXI_PROJECT_ROOT", None)  # a build started from a Pixi shell uses its own files
+    if sys.platform == "darwin":  # a file added to the bundle, such as Python's cache, breaks its signature
+        sys.dont_write_bytecode = True
+        environ["PYTHONDONTWRITEBYTECODE"] = "1"  # its child processes too
     if bundled_spine_home().is_dir():
         environ.setdefault("FLET_SPINE_HOME", str(bundled_spine_home()))
     environ.setdefault("FLET_ANIM_LIVE2D_HOME", str(live2d_home()))

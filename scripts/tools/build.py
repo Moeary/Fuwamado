@@ -19,6 +19,7 @@ Steps:
    runtimes in itself, show a picture that is not empty, convert and edit the
    sample, and start the PSD worker and the MCP server.
 6. Zip it as dist/Fuwamado-<Platform>-<amd64|arm64>-v<version>.zip.
+   macOS: only if its signature is still whole after the check.
 7. macOS: forget the build's own bundles in Launch Services, so Spotlight and
    "Open With" do not list them.
 """
@@ -242,6 +243,14 @@ def launch(program: Path, model: Path) -> None:
         raise SystemExit("Start-up check: " + "; ".join(problems))
 
 
+def check_seal(bundle: Path) -> None:
+    """A downloaded app whose signature does not match its files is "damaged" to macOS, with no way to open it."""
+    done = subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(bundle)],
+                          capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise SystemExit("The signature of the app is broken:\n" + "\n".join(done.stderr.splitlines()[-8:]))
+
+
 def pack(target: str, label: str, version: str, out: Path) -> Path:
     DIST.mkdir(exist_ok=True)
     result = DIST / f"{NAME}-{label}-{arch()}-v{version}.zip"
@@ -273,6 +282,8 @@ def main() -> None:
         audit(target, out)
         if not args.no_smoke:
             smoke(executable(target, out))
+        if target == "macos":  # after the check, which must not have changed the bundle either
+            check_seal(out / f"{NAME}.app")
         if not args.no_zip:
             result = pack(target, label, version, out)
             print(f"{result.relative_to(ROOT)}: {result.stat().st_size / 1e6:.0f} MB")
