@@ -123,7 +123,7 @@ class EditorStore(Jobs, StageStore):
             if missing is not None:
                 await asyncio.to_thread(source.dispose)
                 state.needs_live2d = model.kind == LIVE2D
-                raise RuntimeError(runtime_message(model.kind, model.family, missing))
+                raise RuntimeError(runtime_message(model.kind, model.family, missing.code, missing.message))
             if generation != self._generation:
                 await asyncio.to_thread(doc.close)
                 await asyncio.to_thread(source.dispose)

@@ -2,11 +2,14 @@
 
     pixi run -e web build-wasm             # into dist/web, plus a zip
     pixi run -e web build-wasm --no-zip
+    pixi run -e web build-wasm --live2d   # a trial of Live2D previews, see below
 
 Any web server can deliver the result; there is no Python on it.  Steps:
 
 1. Stage main.py, app/, the Spine runtimes and the converter built by
-   wasm_native.py.  Live2D is never staged.
+   wasm_native.py.  Live2D is left out, unless ``--live2d`` adds the bridge of
+   `native-wasm --live2d` with the open Cubism Framework.  Publishing such a site
+   can need a license from Live2D.  Cubism Core is never staged: users add their own.
 2. Fill __pypackages__: pure packages from the installed (locked) environment,
    compiled ones from Pyodide's own distribution, checked against its hashes.
 3. Compile everything to bytecode and let ``flet publish`` add its client and Pyodide.
@@ -41,6 +44,7 @@ PYTHON, PYODIDE = "3.13", "0.29.5"  # Emscripten 4.0.9, see pixi.toml
 PURE = ("flet", "flet-anim", "repath", "six", "attrs", "typing-extensions", "filetype", "psd-tools")
 COMPILED = ("numpy", "pillow", "msgpack", "sqlite3")
 LATER = ("opencv-python",)  # large and only for PSD work: the app loads it once its window shows
+CORE_FILE = re.compile(r"Live2DCubismCore", re.IGNORECASE)
 LIVE2D_FILE = re.compile(r"Live2DCubismCore|flet_cubism|_live2d\.so", re.IGNORECASE)
 LIBRARY = re.compile(r"\.(so|dylib|dll|pyd|exe)$", re.IGNORECASE)
 
@@ -85,10 +89,12 @@ def pyodide_wheel(name: str, lock: dict) -> Path:
     return wheel
 
 
-def stage(version: str) -> list[Path]:
+def stage(version: str, live2d: bool = False) -> list[Path]:
     """Returns the wheels the site offers beside the app."""
     if missing := wasm_native.missing():
         raise SystemExit(f"Not built for the browser yet: {', '.join(missing)}. Run: pixi run native-wasm")
+    if live2d and not wasm_native.live2d_library().is_file():
+        raise SystemExit("The Live2D bridge is not built for the browser yet. Run: pixi run native-wasm --live2d")
     if STAGE.exists():
         shutil.rmtree(STAGE)
     skip = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
@@ -98,6 +104,8 @@ def stage(version: str) -> list[Path]:
     shutil.copytree(ROOT / "app", STAGE / "app", ignore=skip)
     shutil.copytree(wasm_native.WASM / "spine", STAGE / "native/spine")
     shutil.copytree(wasm_native.WASM / "converter", STAGE / "native/converter")
+    if live2d:
+        shutil.copytree(wasm_native.live2d_library().parent, STAGE / "native/live2d")
     (STAGE / "pyproject.toml").write_text(PYPROJECT.format(version=version), encoding="utf-8")
     with tempfile.TemporaryDirectory() as tmp:
         ensure_pyodide(PYODIDE, Path(tmp) / "pyodide")  # cached; the lock file names the packages
@@ -123,9 +131,9 @@ def compile_stage() -> None:
             source.unlink()
 
 
-def audit() -> None:
+def audit(live2d: bool = False) -> None:
     names = [path.relative_to(STAGE).as_posix() for path in STAGE.rglob("*") if path.is_file()]
-    if found := [name for name in names if LIVE2D_FILE.search(name)]:
+    if found := [name for name in names if (CORE_FILE if live2d else LIVE2D_FILE).search(name)]:
         raise SystemExit(f"The build contains Live2D files: {found[:5]}")
     if found := [name for name in names if LIBRARY.search(name) and (STAGE / name).read_bytes()[:4] != b"\0asm"]:
         raise SystemExit(f"These files cannot run in a browser: {found[:5]}")
@@ -156,16 +164,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-zip", action="store_true")
     parser.add_argument("--base-url", default="/", help="the folder of the web site it will be in")
+    parser.add_argument("--live2d", action="store_true", help="with the bridge for Live2D previews (a trial, not for publishing)")
     args = parser.parse_args()
     started, version = time.monotonic(), app_version()
-    later = stage(version)
+    later = stage(version, args.live2d)
     compile_stage()
-    audit()
+    audit(args.live2d)
     publish(args.base_url, later)
     size = sum(path.stat().st_size for path in SITE.rglob("*") if path.is_file())
     print(f"{SITE.relative_to(ROOT)}: {size / 1e6:.0f} MB")
     if not args.no_zip:
-        archive = shutil.make_archive(str(ROOT / "dist" / f"Fuwamado-Web-v{version}"), "zip", SITE)
+        archive = shutil.make_archive(str(ROOT / "dist" / f"Fuwamado-Web-v{version}{'-live2d' if args.live2d else ''}"), "zip", SITE)
         print(f"{Path(archive).relative_to(ROOT)}: {Path(archive).stat().st_size / 1e6:.0f} MB")
     print(f"Done in {time.monotonic() - started:.0f} s")
 

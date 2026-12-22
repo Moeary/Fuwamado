@@ -6,10 +6,12 @@ from dataclasses import dataclass
 import flet_anim as anim
 from flet_anim.spine.runtime import PINS
 
+from .. import edition
 from .models import LIVE2D, SPINE
 
 SPINE_VERSIONS = tuple(PINS)
 LICENSE_REQUIRED = "live2d_license_required"
+LEFT_OUT = "live2d_left_out"  # a browser edition built without the Live2D bridge
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +23,11 @@ class RuntimeStatus:
 
     def plays(self, kind: str) -> bool:
         return self.live2d if kind == LIVE2D else bool(self.spine)
+
+    @property
+    def live2d_offered(self) -> bool:
+        """The user can set Live2D up from the interface; on a server only its owner can."""
+        return not edition.remote() or edition.in_browser() and self.live2d_code != LEFT_OUT
 
 
 def status() -> RuntimeStatus:

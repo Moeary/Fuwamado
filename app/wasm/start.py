@@ -14,7 +14,7 @@ from .. import bootstrap
 from ..i18n import tr
 from ..ui.remote import open_page
 from ..ui.services.transfer import Links
-from . import engine, jobs, storage
+from . import engine, jobs, live2d, storage
 
 _log = logging.getLogger(__name__)
 
@@ -41,11 +41,21 @@ async def _load_later() -> None:
         _log.warning("OpenCV could not be loaded, PSD work will fail: %s", exc)
 
 
+async def _start_live2d() -> None:
+    """Before the first model asks; one that cannot start is reported there again."""
+    if live2d.ready():
+        try:
+            await live2d.start_core()
+        except Exception as exc:
+            _log.warning("Cubism Core did not start: %s", exc)
+
+
 async def _main(page: ft.Page) -> None:
     await storage.open_data()
     bootstrap.prepare()
     folders = storage.Folders()
     Links.open_ticket, Links.close_ticket = folders.open_ticket, folders.close_ticket
+    page.run_task(_start_live2d)
     shell = await open_page(page)
     if not storage.owner:
         shell.notify("warning", tr("Nothing is saved in this tab", "此标签页的内容不会保存", "このタブの内容は保存されません"),

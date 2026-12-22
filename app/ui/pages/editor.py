@@ -262,7 +262,7 @@ def EditorPage():
     if state.phase == FAILED:
         actions: list[ft.Control] = [ft.OutlinedButton(tr("Open another", "打开其他模型", "別のモデルを開く"), icon=AppIcon.OPEN_FILE,
                                                        on_click=lambda _e: run(editing.pick))]
-        if state.needs_live2d and not edition.remote():
+        if state.needs_live2d and shell.state.runtimes is not None and shell.state.runtimes.live2d_offered:
             actions.append(ft.FilledButton(tr("Set up Live2D", "启用 Live2D", "Live2D を有効化"),
                                            on_click=lambda _e: run(shell.set_up_live2d)))
         return message(shell, AppIcon.ERROR, tr(f"Could not edit {state.name}", f"无法编辑 {state.name}", f"{state.name} を編集できません"),

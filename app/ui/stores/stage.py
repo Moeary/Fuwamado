@@ -8,7 +8,7 @@ import flet_anim as anim
 from ... import edition
 from ...config import app_config
 from ...core.models import SPINE
-from ...core.runtimes import LICENSE_REQUIRED
+from ...core.runtimes import LEFT_OUT, LICENSE_REQUIRED
 from ...i18n import tr
 from ...presentation.viewport import Stage, Viewport
 
@@ -17,26 +17,30 @@ STAGE_QUIET = 0.15  # seconds without a change
 MAX_SIDE = 4096  # flet-anim's limit for a rendered side, in pixels
 
 
-def runtime_message(kind: str, family: str | None, check: anim.BackendCheck) -> str:
+def runtime_message(kind: str, family: str | None, code: str, detail: str = "") -> str:
     """Why a model's runtime cannot be used."""
     if kind == SPINE:
         return tr(f"This model needs the Spine {family} runtime, which is not installed.",
                   f"此模型需要 Spine {family} 运行时，当前没有安装。",
                   f"このモデルには Spine {family} ランタイムが必要ですが、インストールされていません。")
     if edition.in_browser():
-        return tr("The browser edition cannot play Live2D models. Use the desktop app or the server edition.",
-                  "浏览器版无法播放 Live2D 模型，请使用桌面版或服务端版。",
-                  "ブラウザー版では Live2D モデルを再生できません。デスクトップ版またはサーバー版をお使いください。")
+        if code == LEFT_OUT:
+            return tr("This site was built without Live2D. Use the desktop app or the server edition.",
+                      "此站点构建时未包含 Live2D，请使用桌面版或服务端版。",
+                      "このサイトは Live2D を含まずに作られています。デスクトップ版またはサーバー版をお使いください。")
+        return tr("Live2D needs the Cubism Core from the SDK for Web that you downloaded yourself.",
+                  "播放 Live2D 需要你自行下载的 SDK for Web 中的 Cubism Core。",
+                  "Live2D には、ご自身でダウンロードした SDK for Web の Cubism Core が必要です。")
     if edition.remote():
         return tr("Live2D is not set up on the server. Its owner can do that there: pixi run native-live2d",
                   "服务器尚未启用 Live2D，需由服务器的主人在服务器上执行 pixi run native-live2d。",
                   "サーバーで Live2D が有効になっていません。管理者がサーバー上で pixi run native-live2d を実行してください。")
-    if check.code == LICENSE_REQUIRED:
+    if code == LICENSE_REQUIRED:
         return tr("Live2D is off until you have read and accepted its license agreements.",
                   "Live2D 需要你本人阅读并接受许可协议后才能启用。",
                   "Live2D を使うには、ご自身で使用許諾契約を確認し同意する必要があります。")
     return tr("The Live2D runtime is not installed.", "Live2D 运行时尚未安装。",
-              "Live2D ランタイムがインストールされていません。") + f"\n{check.message}"
+              "Live2D ランタイムがインストールされていません。") + f"\n{detail}"
 
 
 class StageStore:

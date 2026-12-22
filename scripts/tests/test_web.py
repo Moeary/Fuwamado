@@ -3,7 +3,9 @@ import asyncio
 import importlib.util
 import json
 import os
+import re
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -15,10 +17,12 @@ from isolation import ROOT, isolate
 
 isolate()
 
+import flet_anim
 from pages import PageCase
 
 from app import edition
 from app.core import psd_moved, results
+from app.core.runtimes import LEFT_OUT, LICENSE_REQUIRED, RuntimeStatus
 from app.paths import received_dir, temp_dir
 from app.server.guard import Guard
 from app.ui import routes
@@ -225,6 +229,45 @@ class Addresses(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.ask("GET", "/assets/fonts/notosanssc/../../../../pixi.toml"))[0], 404)
 
 
+class BrowserLive2D(unittest.TestCase):
+    """What app/wasm/live2d.js must offer to flet-anim's bridge, which calls it by name."""
+
+    NATIVE = Path(flet_anim.__file__).parent / "live2d/native"
+
+    def setUp(self):
+        self.script = (ROOT / "app/wasm/live2d.js").read_text(encoding="utf-8")
+
+    def test_every_function_of_the_core(self):
+        used = set(re.findall(r"\bcsm((?:Get|Set|Has|Revive|Initialize|Update|Read|Reset)\w+)", (self.NATIVE / "core.cpp").read_text(encoding="utf-8")))
+        self.assertGreater(len(used), 45)
+        header = (ROOT / "scripts/tools/cubism_web/Live2DCubismCore.h").read_text(encoding="utf-8")
+        for name in used:
+            self.assertRegex(header, rf"\bcsm{name}\(")
+            if not re.fullmatch(r"Get(Parameter|Part|Drawable|Offscreen)Count", name):  # made in a loop
+                self.assertRegex(self.script, rf'(?m)^    {name}: \["|"{name.removeprefix("Get")}"')
+
+    def test_every_function_of_opengl(self):
+        """With the same arguments: WebAssembly refuses a call through another signature."""
+        used = re.findall(r"X\((\w+), (\w+), \((.*)\)\)", (self.NATIVE / "GL/glew.h").read_text(encoding="utf-8"))
+        self.assertGreater(len(used), 45)
+
+        def letter(kind: str) -> str:
+            return "v" if kind == "void" else "f" if kind == "GLfloat" else "i"
+
+        for result, name, arguments in used:
+            signature = letter(result) + "".join(letter(a.strip()) for a in arguments.split(",") if a.strip())
+            self.assertIn(f'    {name}: ["{signature}", ', self.script)
+
+    def test_who_can_set_it_up(self):
+        off = RuntimeStatus((), False, LICENSE_REQUIRED)
+        self.assertTrue(off.live2d_offered)
+        with SERVER:
+            self.assertFalse(off.live2d_offered)
+        with mock.patch.object(edition, "current", return_value=edition.BROWSER):
+            self.assertTrue(off.live2d_offered)
+            self.assertFalse(RuntimeStatus((), False, LEFT_OUT).live2d_offered)
+
+
 class BrowserSite(unittest.TestCase):
     SITE = ROOT / "dist/web"
 
@@ -235,6 +278,19 @@ class BrowserSite(unittest.TestCase):
         for name in ("send.html", "pyodide/pyodide.mjs", "packages/opencv_python.zip"):
             self.assertTrue((self.SITE / name).is_file(), name)
         self.assertTrue(any((self.SITE / "assets/fonts/notosanssc").rglob("*.woff2")))
+
+    @unittest.skipUnless(importlib.util.find_spec("flet_cli"), "needs the web environment")
+    def test_live2d_only_when_asked_and_never_its_core(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts/tools"), *sys.path]):
+            import wasm
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(wasm, "STAGE", Path(folder)):
+            bridge = Path(folder) / "native/live2d/flet_cubism.so"
+            bridge.parent.mkdir(parents=True)
+            bridge.write_bytes(b"\0asm")
+            self.assertRaises(SystemExit, wasm.audit)
+            wasm.audit(live2d=True)
+            (Path(folder) / "live2dcubismcore.min.js").touch()
+            self.assertRaises(SystemExit, wasm.audit, live2d=True)
 
 
 if __name__ == "__main__":

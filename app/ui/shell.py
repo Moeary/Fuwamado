@@ -273,10 +273,22 @@ class Shell:
 
     async def set_up_live2d(self) -> None:
         """flet-anim's dialog: the user reads and accepts the agreements, then the bridge is built."""
-        ready = await anim.setup_live2d(self.page, language="zh" if current_language() == "zh" else "en")
+        if edition.in_browser():
+            from .components.live2d_setup import set_up
+
+            ready = await self.attempt(tr("Live2D could not be set up", "无法启用 Live2D", "Live2D を有効化できません"), set_up(self.page))
+        else:
+            ready = await anim.setup_live2d(self.page, language="zh" if current_language() == "zh" else "en")
         await self.refresh_runtimes()
         if ready and self.viewer.state.needs_live2d:
             await self.viewer.reopen()
+
+    async def remove_live2d(self) -> None:
+        """The browser edition's copy of the user's Cubism Core, and their consent."""
+        from ..wasm import live2d
+
+        live2d.forget()
+        await self.refresh_runtimes()
 
     # ── window and preferences ───────────────────────────────────────────────
 

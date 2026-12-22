@@ -29,6 +29,7 @@ from pathlib import Path
 if sys.platform == "emscripten":  # the browser edition: set before app/paths.py is read
     os.environ.setdefault("FUWAMADO_DATA_DIR", "/data")
     os.environ.setdefault("FUWAMADO_TEMP_DIR", "/tmp/fuwamado")
+    os.environ.setdefault("FLET_ANIM_CONFIG_DIR", "/data/live2d")  # the acceptance of Live2D's agreements lasts, too
 
 from app import bootstrap
 

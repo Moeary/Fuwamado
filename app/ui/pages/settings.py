@@ -141,14 +141,19 @@ def _runtimes(shell) -> list[ft.Control]:
     if status is None:
         return [ft.ProgressBar()]
     ready = tr("Ready", "可用", "利用可能")
-    live2d = badge(shell, ready, "success") if status.live2d else badge(
-        shell, tr("Not available", "不可用", "利用不可"), "warning") if edition.remote() else ft.FilledButton(
-        tr("Set up", "启用", "有効化"), on_click=lambda _e: shell.page.run_task(shell.set_up_live2d))
+    run = shell.page.run_task
+    live2d = badge(shell, ready, "success") if status.live2d else ft.FilledButton(
+        tr("Set up", "启用", "有効化"), on_click=lambda _e: run(shell.set_up_live2d)) if status.live2d_offered else badge(
+        shell, tr("Not available", "不可用", "利用不可"), "warning")
+    if status.live2d and edition.in_browser():
+        live2d = ft.Row(tight=True, spacing=Space.XS, controls=[live2d, ft.IconButton(
+            icon=AppIcon.DELETE, tooltip=tr("Remove Cubism Core from this browser", "从本浏览器移除 Cubism Core", "このブラウザーから Cubism Core を削除"),
+            on_click=lambda _e: run(shell.remove_live2d))])
     converter = toolchain.spine_converter_library() is not None
     return [
         row(shell, "Spine", ft.Row(tight=True, spacing=Space.XS,
                                     controls=[badge(shell, v, "success" if v in status.spine else "warning") for v in SPINE_VERSIONS])),
-        row(shell, "Live2D Cubism 3–5", live2d, "" if status.live2d else runtime_message(LIVE2D, None, None) if edition.remote() else tr(
+        row(shell, "Live2D Cubism 3–5", live2d, "" if status.live2d else runtime_message(LIVE2D, None, status.live2d_code) if edition.remote() else tr(
             "You accept Live2D's agreements yourself; it needs the official SDK and a C++ compiler for now.",
             "需本人接受 Live2D 协议。目前还需要官方 SDK 和 C++ 编译器。",
             "ご自身で Live2D の契約に同意する必要があります。現在は公式 SDK と C++ コンパイラも必要です。")),

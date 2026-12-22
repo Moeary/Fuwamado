@@ -47,7 +47,7 @@ playwright = ">=1.55" # the browser checks; they use an installed Chrome, Edge o
 serve = { cmd = "python -m app.server", depends-on = ["web-fonts"], description = "服务端版：在本机启动，用浏览器访问（--help 查看参数）" }
 web-fonts = { cmd = "python scripts/tools/web_fonts.py", description = "下载浏览器界面用的中日韩字体（已有则跳过）" }
 build-wasm = { cmd = "python scripts/tools/wasm.py", description = "浏览器版：生成静态网站到 dist/web" }
-native-wasm = { cmd = "python scripts/tools/wasm_native.py", description = "把 Spine 运行时和版本转换器编译成 WebAssembly" }
+native-wasm = { cmd = "python scripts/tools/wasm_native.py", description = "把 Spine 运行时和版本转换器编译成 WebAssembly；--live2d 另加 Live2D 桥接库" }
 
 [feature.wasm.dependencies]
 emscripten = "4.0.9.*" # what Pyodide 0.29 (Python 3.13) was built with: the side modules must match

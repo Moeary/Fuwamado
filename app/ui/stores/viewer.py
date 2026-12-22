@@ -160,7 +160,7 @@ class ViewerStore(StageStore):
             runtime = report.runtime
             if runtime is not None and not runtime.ready:
                 state.needs_live2d = model.kind == LIVE2D
-                raise RuntimeError(runtime_message(model.kind, model.family, runtime))
+                raise RuntimeError(runtime_message(model.kind, model.family, runtime.code, runtime.message))
             if report.errors:
                 raise RuntimeError("\n".join(issue.message for issue in report.errors[:6]))
             state.problems = tuple(issue.message for issue in report.warnings)

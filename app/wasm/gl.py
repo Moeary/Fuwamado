@@ -22,11 +22,16 @@ _current: Context | None = None
 class Context:
     """A framebuffer of a fixed size to draw in and read back."""
 
-    def __init__(self, width: int, height: int):
+    def __init__(self, width: int, height: int, base: Context | None = None):
+        """``base`` lends its WebGL context, whose textures and programs both then use."""
         self.width, self.height = width, height
-        self.canvas = js.OffscreenCanvas.new(1, 1)  # drawing goes to the framebuffer
-        options = js.JSON.parse('{"alpha": true, "antialias": false, "depth": false, "powerPreference": "high-performance"}')
-        self.gl = gl = self.canvas.getContext("webgl2", options)
+        if base is None:
+            self.canvas = js.OffscreenCanvas.new(1, 1)  # drawing goes to the framebuffer
+            options = js.JSON.parse('{"alpha": true, "antialias": false, "depth": false, "powerPreference": "high-performance"}')
+            self.gl = self.canvas.getContext("webgl2", options)
+        else:
+            self.canvas, self.gl = base.canvas, base.gl
+        gl = self.gl
         if not gl:  # JavaScript's null is not None
             raise RuntimeError("This browser offers no WebGL 2, which the preview needs")
         limit = gl.getParameter(gl.MAX_TEXTURE_SIZE)
@@ -68,6 +73,10 @@ class Context:
         rows = np.empty((self.height, self.width * 4), np.uint8)
         self._pixels.assign_to(rows.reshape(-1))
         np.frombuffer(target, np.uint8).reshape(rows.shape)[:] = rows[::-1]
+
+    def free_target(self) -> None:
+        self.gl.deleteFramebuffer(self.target)
+        self.gl.deleteTexture(self.texture)
 
     def close(self) -> None:
         """Browsers allow some 16 contexts and end the oldest; do not wait for the garbage collector."""
@@ -175,6 +184,8 @@ def install() -> None:
 
     module("OpenGL")
     module("OpenGL.GL", __getattr__=_attribute)
+    module("OpenGL.GL.EXT")
+    module("OpenGL.GL.EXT.framebuffer_object", glGenerateMipmapEXT=None)
     module("OpenGL.GL.shaders", compileShader=_shader, compileProgram=_program)
     module("OpenGL.raw")
     module("OpenGL.raw.GL")

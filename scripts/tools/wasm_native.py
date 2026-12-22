@@ -1,7 +1,11 @@
 """Compile the Spine runtimes and the version converter for the browser, into .native/wasm.
 
-    pixi run native-wasm           # what is missing
-    pixi run native-wasm --force   # compile again
+    pixi run native-wasm            # what is missing
+    pixi run native-wasm --force    # compile again
+    pixi run native-wasm --live2d   # flet-anim's Live2D bridge as well
+
+The bridge holds the open Cubism Framework, for which you accepted Live2D's
+agreements with ``pixi run native-live2d``; Cubism Core is not in it.
 
 They become Pyodide "side modules": WebAssembly libraries ctypes opens like any
 other.  The source is the same as for the desktop (flet-anim's bridge with
@@ -23,6 +27,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import flet_anim
+from flet_anim.live2d import build as live2d_build
+from flet_anim.live2d import license as live2d_license
+from flet_anim.live2d.runtime import runtime_home as live2d_home
 from flet_anim.spine import build as spine_build
 from flet_anim.spine.runtime import ABI, PINS, runtime_home
 
@@ -71,6 +78,31 @@ def converter_target() -> Target:
     return Target("converter", CONVERTER, ["spine_converter_convert", "spine_converter_source_commit", "spine_converter_abi_version"],
                   [(CONVERTER_SOURCE / name, flags) for name in names],
                   [CONVERTER_SOURCE / "LICENSE", CONVERTER_SOURCE / "THIRD_PARTY_NOTICES.md"])
+
+
+def live2d_library() -> Path:
+    return WASM / "live2d" / "flet_cubism.so"
+
+
+def live2d_target(work: Path) -> Target:
+    """As in flet-anim's CMakeLists.txt, with the shaders for OpenGL ES and declarations of our own for Core's functions."""
+    live2d_license.require()
+    archive = live2d_build.fetch(live2d_build.FRAMEWORK_URL, live2d_home() / "cache" / f"{live2d_build.FRAMEWORK}.zip", False,
+                                 live2d_build.FRAMEWORK_SHA256)
+    source = work / "cubism"
+    live2d_build.unpack(archive, source, live2d_build._framework_member)
+    framework, bridge = source / "src", Path(flet_anim.__file__).parent / "live2d" / "native"
+    shaders = "".join(f'{{"{path.name}", R"GLSL({path.read_text(encoding="utf-8")})GLSL"}},\n'
+                      for path in sorted((framework / "Rendering/OpenGL/Shaders/StandardES").iterdir()) if "Tegra" not in path.name)
+    (source / "shaders.inc").write_text(shaders, encoding="utf-8")
+    flags = ["-std=c++17", "-DCSM_TARGET_LINUX_GL", *(f"-I{p}" for p in (bridge, source, framework, ROOT / "scripts/tools/cubism_web")),
+             f"-ffile-prefix-map={source}=CubismNativeFramework", f"-ffile-prefix-map={bridge}=flet_anim/live2d/native"]
+    parts = ("", "Effect", "Id", "Math", "Model", "Motion", "Physics", "Rendering", "Rendering/OpenGL", "Type", "Utils")
+    exports = sorted(set(re.findall(r"^API\b[^;{(]*?\b(fc_\w+)\s*\(", (bridge / "bridge.cpp").read_text(encoding="utf-8"), re.MULTILINE)))
+    return Target("Live2D", live2d_library(), exports,
+                  [(path, flags) for path in (bridge / "bridge.cpp", bridge / "core.cpp",
+                                              *(p for part in parts for p in sorted((framework / part).glob("*.cpp"))))],
+                  [source / "LICENSE.md"])
 
 
 def emscripten() -> tuple[str, dict[str, str]]:
@@ -137,8 +169,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--force", action="store_true", help="compile what is already there")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    parser.add_argument("--live2d", action="store_true", help="the Live2D bridge as well")
     args = parser.parse_args()
     todo = [*PINS, "converter"] if args.force else missing()
+    if args.live2d and (args.force or not live2d_library().is_file()):
+        todo.append("live2d")
     if not todo:
         print("Everything is already built")
         return 0
@@ -148,7 +183,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="fuwamado-wasm-") as tmp:
         work = Path(tmp).resolve()
         with ThreadPoolExecutor(args.jobs) as pool:
-            targets = list(pool.map(lambda f: converter_target() if f == "converter" else spine_target(f, work), todo))
+            targets = list(pool.map(lambda f: converter_target() if f == "converter" else live2d_target(work) if f == "live2d" else spine_target(f, work), todo))
         try:
             build(targets, work, args.jobs)
         except RuntimeError as error:

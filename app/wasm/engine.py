@@ -15,12 +15,14 @@ from flet_anim import capabilities, inspection, model
 from flet_anim.core import session
 from flet_anim.core.session import RenderError, RenderSession, describe, describe_load
 from flet_anim.core.tint import apply as apply_tint
+from flet_anim.core.tint import mirror
+from flet_anim.live2d.resources import validate_source
 from flet_anim.spine import platforms
 
-from . import gl
+from ..core.runtimes import LEFT_OUT
+from . import gl, live2d
 
 WASM = b"\0asm"
-NO_LIVE2D = "Live2D models cannot be played in the browser edition. Use the desktop app or the server edition."
 
 
 class _Pixels:
@@ -35,15 +37,22 @@ async def _enter(self: RenderSession) -> RenderSession:
         raise RuntimeError("Create a new session for each mount")
     self._started = True
     engine = self.module.split(".")[1]
-    if engine != "spine":
-        raise RenderError(_check(engine).message)
+    if engine not in ("spine", "live2d") or not (check := _check(engine)).ready:
+        raise RenderError(check.message)
     self._renderer = self._context = None
     try:
         self._pixels = _Pixels(self.width * self.height * 4)
-        self._context = gl.Context(self.width, self.height)
+        options = dict(self.options)
+        if engine == "live2d":
+            options.pop("core", None)
+            options["src"] = validate_source(options["src"])
+            await live2d.start_core()
+            self._context, options["sdk"] = live2d.open_context(self.width, self.height)
+        else:
+            self._context = gl.Context(self.width, self.height)
         self._context.use()
         self._context.begin()
-        self._renderer = importlib.import_module(self.module).Renderer(self.width, self.height, **self.options)
+        self._renderer = importlib.import_module(self.module).Renderer(self.width, self.height, **options)
         self._connection = self  # ``frame`` only asks whether there is one
         self.info = json.loads(json.dumps(self._renderer.info, allow_nan=False))
         return self
@@ -71,6 +80,8 @@ def _query(renderer, message: dict):
         return asdict(renderer.get_mesh(message["layer"]))
     if kind == "shapes":
         return [asdict(shape) for shape in renderer.get_shapes()]
+    if kind == "parameters":
+        return renderer.get_parameters()
     raise ValueError("Unknown model query")
 
 
@@ -99,6 +110,8 @@ async def _request(self: RenderSession, request: bytes | None) -> dict:
         state = renderer.draw(message["delta"])
         pixels = self._pixels.buf
         context.read(pixels)
+        if getattr(renderer, "mirrored", False) and self.module.split(".")[1] == "live2d":
+            mirror(pixels, self.width)
         if tint := getattr(renderer, "tint", None):
             apply_tint(memoryview(pixels), *tint)
         if renderer.highlight is not None or getattr(renderer, "bones_visible", False):
@@ -128,8 +141,12 @@ async def _release(self: RenderSession) -> None:
 def _check(kind: str, *, family: str | None = None) -> anim.BackendCheck:
     if kind == "spine":
         return capabilities._spine_check(family)
+    if kind == "live2d":
+        if not live2d.bridge_library().is_file():
+            return anim.BackendCheck(kind, "incompatible", LEFT_OUT, "This site was built without Live2D.")
+        return capabilities._live2d_check()
     if kind in capabilities.DEPENDENCIES:
-        message = NO_LIVE2D if kind == "live2d" else f"{kind} cannot be played in the browser edition."
+        message = f"{kind} cannot be played in the browser edition."
         return anim.BackendCheck(kind, "incompatible", "requires_native_host", message, family=family)
     return _check_backend(kind, family=family)
 
@@ -144,8 +161,8 @@ def _check_library(path, system=None, machine=None) -> None:
 
 
 def _scan(_timeout, kind, *args) -> anim.ModelStructure:
-    if kind != "spine":
-        raise RenderError(NO_LIVE2D)
+    if kind == "live2d" and live2d._shim is None:
+        raise RenderError("Cubism Core has not started")
     try:
         return inspection._read_native(kind, *args)
     except Exception as error:
@@ -154,6 +171,7 @@ def _scan(_timeout, kind, *args) -> anim.ModelStructure:
 
 def install() -> None:
     gl.install()
+    live2d.install()
     RenderSession.__aenter__, RenderSession._request, RenderSession._release = _enter, _request, _release
     anim.ModelSession.__aenter__ = _model_enter
     platforms.check_library = _check_library
