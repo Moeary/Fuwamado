@@ -144,11 +144,12 @@ class PagesTest(PageCase):
     async def test_going_through_a_source(self):
         shell, state = self.shell, self.shell.viewer.state
         pictures = tuple(Item(Path(f"/m/{n}.png"), n, IMAGE) for n in "abc")
-        state.items, state.path, state.origin = pictures, "/m/a.png", "/m/a.png"
+        first, _, last = (str(item.path) for item in pictures)
+        state.items, state.path, state.origin = pictures, first, first
         await shell.viewing.step(-1)
-        self.assertEqual((state.origin, state.kind), ("/m/c.png", IMAGE))
+        self.assertEqual((state.origin, state.kind), (last, IMAGE))
         await shell.viewing.step(1)
-        self.assertEqual(state.origin, "/m/a.png")
+        self.assertEqual(state.origin, first)
 
     async def test_missing_model_reports_instead_of_raising(self):
         await self.shell.open_model("/nowhere/hero.model3.json")

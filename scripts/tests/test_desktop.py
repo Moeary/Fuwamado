@@ -138,7 +138,7 @@ class OwnClientTest(unittest.TestCase):
     def test_command(self):
         with patch.object(sys, "platform", "darwin"):
             self.assertEqual(own_client.command("tcp://x", "/tmp/pid", "/Applications/Fuwamado.app/Contents/MacOS/Fuwamado"),
-                             ["open", "/Applications/Fuwamado.app", "-n", "-W", "--args", "tcp://x", "/tmp/pid"])
+                             ["open", str(Path("/Applications/Fuwamado.app")), "-n", "-W", "--args", "tcp://x", "/tmp/pid"])
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(own_client.command("tcp://x", "pid", "Fuwamado.exe"), ["Fuwamado.exe", "tcp://x", "pid"])
 
