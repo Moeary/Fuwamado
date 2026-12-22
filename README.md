@@ -56,7 +56,7 @@ pixi run native-live2d --sdk 路径/CubismSdkForNative-5-r.x.zip
 | --- | --- | --- |
 | 运行位置 | Python 在服务器上，画面传到浏览器 | 全部在浏览器里，文件不上传 |
 | Spine 预览、编辑、转换 | ✓ | ✓ |
-| Live2D 预览与编辑 | ✓（服务器上须已启用 Live2D 运行时） | — |
+| Live2D 预览与编辑 | ✓（服务器上须已启用 Live2D 运行时） | 试验性，须用 `--live2d` 构建并自备 Cubism Core |
 | LPK / WPK 解包、PSD 工程回写 | ✓ | ✓ |
 | Unity 解包、RAR / 7Z、视频导出 | ✓（需要相应程序） | —（可导出 GIF / WebP / PNG 序列） |
 | 动画 MCP、官方 Spine 编辑器工程 | — | — |
@@ -85,6 +85,20 @@ pixi run build-wasm      # 生成 dist/web 和 ZIP；放在子目录时加 --bas
 
 把 `dist/web` 放到任意静态网站即可，须用 HTTPS 或 localhost，不能直接双击 `index.html`。浏览器须支持 WebGL 2。
 同时打开两个标签页时，只有先打开的会保存数据，另一个会提示。
+
+#### Live2D（试验）
+
+默认生成的网站不含任何 Live2D 内容。需要时加上桥接库（flet-anim 的桥接代码与 Live2D 开源的 Cubism Framework）：
+
+```sh
+pixi run native-wasm --live2d   # 须已在本机接受 Live2D 协议（见上文 native-live2d）
+pixi run build-wasm --live2d    # ZIP 名称带 -live2d
+```
+
+Cubism Core 不在网站里，由每位使用者自备：从 [Live2D 官网](https://www.live2d.com/en/sdk/download/web/)下载 Cubism SDK for Web，
+在“设置 → 运行时与程序 → Live2D”中阅读并接受协议，再选择 `Core/live2dcubismcore.min.js`。文件只保存在自己的浏览器里，可随时移除。
+公开发布带桥接库的网站前，须先向 Live2D 确认发布许可。
+
 公开发布前请看下方的许可提醒：网站里含有 Spine 运行时和非商业许可的转换器。
 
 ## 打包

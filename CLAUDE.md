@@ -8,7 +8,7 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - `app/core`：扫描、资源库（SQLite）、缩略图、运行时状态；不得导入 flet 或 ui
 - `app/edition.py`：区分桌面版、服务端版、浏览器版；界面差异都问它，不另设判断
 - `app/server`：服务端版（`pixi run serve`）：令牌守卫、上传下载地址、发送文件夹的 `send.html`
-- `app/wasm`：浏览器版入口、WebGL 适配、进程内渲染、IndexedDB 存储；只在 Pyodide 中导入
+- `app/wasm`：浏览器版入口、WebGL 适配、进程内渲染、IndexedDB 存储；只在 Pyodide 中导入。`live2d.js` 用使用者自备的 Web Core 实现 Cubism Core 的 C 接口，并把 OpenGL 转到 WebGL
 - `app/studio`：从 LpkUnpackerGUI 移植的核心（无 Qt），保持原样以便对照上游；ruff 规则放宽
 - `app/live2d`、`app/spine`：编辑器用的渲染器，由 flet-anim 在独立进程按模块路径载入
 - `app/presentation`：纯计算（筛选排序、视图变换）；不得导入 flet
@@ -31,6 +31,7 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - 播放器创建后不能改渲染尺寸；舞台变大时用 `scale` 放大（`Stage.stretch`），重新打开才按新尺寸渲染。
 - 每个播放器是一个独立进程；离开预览页即结束，返回时恢复。
 - Live2D 许可必须由用户本人接受，任何脚本不得代为接受；打包不得包含 Live2D 文件。
+  唯一例外是 `build-wasm --live2d`（试验）：可含桥接库与开源 Framework，绝不含 Core。
 - `pixi.toml` 与 `scripts/tools/build.py` 里 `PYPROJECT` 的依赖版本要一起改。
 - 组件返回的控件会被 Flet 冻结：跨渲染保留并更新的控件须继承 `components/kept.py` 的 `Kept`，用 `refresh()` 更新。
 - 从事件打开对话框用 `services/dialogs.component_content(组件, *参数)`，内容才能有自己的状态。
@@ -40,6 +41,8 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - 网页端没有本机路径：选文件、选文件夹、选输出、显示结果一律经 `services/pickers.py` 和 `Shell.saved/reveal`。
 - 服务端每个标签页有自己的 `Shell`；不要用模块级变量存界面状态，取当前的用 `use_shell()`。
 - 浏览器版没有 `ssl`、子进程和线程：这些模块在函数内导入，`asyncio.to_thread` 被换成原地执行。
+- Pyodide 里给 C 调用的 JS 函数用 `addFunction` 登记，签名须与 C 声明逐个一致（`f` 与 `i` 不可混），否则调用即陷入异常。
+- 浏览器版的 Live2D 播放器共用一个 WebGL 上下文（Framework 的着色器每进程只建一次），Spine 每个播放器一个。
 - Pyodide 里 JS 的 `null` 是 `jsnull`，不是 `None`，用真假判断。
 - Flutter 网页版不能用系统字体，中日韩字形由 `web_fonts.py` 下载后随站点提供。
 - 网页端的临时结果用 `core/results.py` 的 `results_dir`；写进数据目录的内容会占用浏览器存储。
