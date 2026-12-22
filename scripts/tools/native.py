@@ -54,8 +54,11 @@ def compile_runtime(family: str, jobs: int) -> tuple[int, str]:
 def build_converter(jobs: int) -> tuple[str, int, float, str]:
     """The skeleton version converter, from third_party/spine_converter."""
     started, folder, log = time.monotonic(), CONVERTER.parent / "build", ""
-    # As old a macOS as the runtimes allow, not only the one this machine runs.
-    target = [f"-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment_target()}"] if sys.platform == "darwin" else []
+    target = []
+    if sys.platform == "darwin":  # as old a macOS as the runtimes allow, not only the one this machine runs
+        target = [f"-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment_target()}"]
+    elif sys.platform == "win32" and not os.environ.get("CMAKE_GENERATOR") and shutil.which("mingw32-make"):
+        target = ["-G", "MinGW Makefiles"]  # as flet-anim does for the runtimes
     for command in (["cmake", "-S", str(ROOT / "third_party/spine_converter"), "-B", str(folder),
                      "-DCMAKE_BUILD_TYPE=Release", *target],
                     ["cmake", "--build", str(folder), "--config", "Release", "--target", "lpk_spine_converter",

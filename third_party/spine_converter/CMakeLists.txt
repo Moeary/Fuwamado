@@ -78,7 +78,7 @@ target_include_directories(lpk_spine_converter PUBLIC "include")
 set_target_properties(lpk_spine_converter PROPERTIES OUTPUT_NAME "lpk_spine_converter" PREFIX "")
 if (MINGW)
     # Keep the installed DLL self-contained on normal Windows machines.
-    target_link_options(lpk_spine_converter PRIVATE -static-libgcc -static-libstdc++)
+    target_link_options(lpk_spine_converter PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
 
