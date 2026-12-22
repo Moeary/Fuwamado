@@ -1,4 +1,9 @@
-"""Destinations of the shell, without a UI framework."""
+"""Destinations of the shell, without a UI framework.
+
+The rail has three: the library, the stage and the settings.  The stage is one
+model, looked at (``VIEWER``) or changed (``EDITOR``).  Extraction and the
+tools are opened from where they are needed and lead back there.
+"""
 from __future__ import annotations
 
 from ..i18n import tr
@@ -10,9 +15,11 @@ EXTRACT = "extract"
 TOOLS = "tools"
 SETTINGS = "settings"
 
-PRIMARY = (LIBRARY, VIEWER, EDITOR, EXTRACT, TOOLS)
+PRIMARY = (LIBRARY, VIEWER)
 FOOT = (SETTINGS,)
-DESTINATIONS = PRIMARY + FOOT
+STAGE = (VIEWER, EDITOR)
+SECONDARY = (EXTRACT, TOOLS)
+DESTINATIONS = (LIBRARY, *STAGE, *SECONDARY, SETTINGS)
 
 
 def parse(path: str) -> str:
@@ -21,12 +28,14 @@ def parse(path: str) -> str:
     return name if name in DESTINATIONS else LIBRARY
 
 
+def entry(destination: str) -> str:
+    """The entry of the rail a destination belongs to."""
+    return VIEWER if destination in STAGE else LIBRARY if destination in SECONDARY else destination
+
+
 def label(destination: str) -> str:
     return {
         LIBRARY: tr("Library", "资源库", "ライブラリ"),
-        VIEWER: tr("Preview", "预览", "プレビュー"),
-        EDITOR: tr("Edit", "编辑", "編集"),
-        EXTRACT: tr("Extract", "解包", "展開"),
-        TOOLS: tr("Tools", "工具", "ツール"),
+        VIEWER: tr("Stage", "舞台", "ステージ"),
         SETTINGS: tr("Settings", "设置", "設定"),
-    }[destination]
+    }[entry(destination)]

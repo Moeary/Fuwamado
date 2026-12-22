@@ -63,11 +63,14 @@ class ShellRulesTest(unittest.TestCase):
     def test_routes(self):
         self.assertEqual(routes.parse("/viewer/x"), routes.VIEWER)
         self.assertEqual(routes.parse("nonsense"), routes.LIBRARY)
+        for destination in routes.DESTINATIONS:
+            self.assertIn(routes.entry(destination), (*routes.PRIMARY, *routes.FOOT))
+            self.assertTrue(routes.label(destination))
 
     def test_layout(self):
         wide, small = LayoutState(1280, 800), LayoutState(720, 520)
-        self.assertTrue(wide.rail_extended and wide.side_panel)
-        self.assertFalse(small.rail_extended or small.side_panel)
+        self.assertTrue(wide.side_panel)
+        self.assertFalse(small.side_panel)
         self.assertGreaterEqual(LayoutState(840, 600).inspector_width(9999), 260)
 
     def test_text_contrast(self):

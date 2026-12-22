@@ -19,7 +19,7 @@ from app.studio import toolchain
 from app.ui import routes
 from app.ui.stores import mcp
 from app.ui.stores.convert import DONE, FAILED
-from app.ui.stores.tools import CONVERT, MCP, MOD, PSD
+from app.ui.stores.tools import CONVERT, MOD, PSD
 
 MODELS = ROOT / ".models"
 HARU = MODELS / "live2d/Haru/Haru.model3.json"
@@ -36,9 +36,30 @@ class ToolsTest(PageCase):
 
     async def test_every_tool_renders(self):
         for tool, text in ((CONVERT, tr("Convert between Spine versions", "在 Spine 版本之间转换", "")), (MOD, tr("Skins that change with a click", "点击换装包", "")),
-                           (PSD, tr("Turn edited PSDs back into textures", "将编辑后的 PSD 写回贴图", "")), (MCP, tr("Folder for results", "输出工作区", ""))):
-            self.tools.show(tool)
+                           (PSD, tr("Turn edited PSDs back into textures", "将编辑后的 PSD 写回贴图", ""))):
+            self.shell.show_tool(tool)
             self.assertIn(text, await self.texts(), tool)
+
+    async def test_back_to_where_it_was_opened(self):
+        self.shell.select(routes.EDITOR)
+        self.shell.show_tool(MOD)
+        self.shell.show_extract("files")
+        self.shell.go_back()
+        self.assertEqual(self.shell.state.destination, routes.EDITOR)
+        self.shell.select(routes.SETTINGS)
+        self.shell.enter(routes.VIEWER)  # the stage opens as it was left
+        self.assertEqual(self.shell.state.destination, routes.EDITOR)
+
+    async def test_an_exported_psd_opens_its_tool(self):
+        exported, plain = self.root / "Hat.psd", self.root / "plain.psd"
+        exported.write_bytes(b"")
+        (self.root / "Hat.lpkpsd.json").write_text("{}", encoding="utf-8")
+        Image.new("RGB", (4, 4)).save(plain.with_suffix(".png"))
+        plain.with_suffix(".png").rename(plain)
+        await self.shell.open_model(exported)
+        self.assertEqual((self.shell.state.destination, self.tools.psd.state.psds), (routes.TOOLS, (exported,)))
+        await self.shell.open_model(plain)
+        self.assertEqual((self.shell.state.destination, self.shell.viewer.state.kind), (routes.VIEWER, "image"))
 
     @unittest.skipUnless(MODELS.is_dir() and toolchain.spine_converter_library(), "needs the samples and the converter")
     async def test_conversion_goes_on_after_a_failure(self):

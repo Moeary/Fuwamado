@@ -13,7 +13,6 @@ from ..bootstrap import temp_dir
 from ..core import psd_moved
 from ..i18n import tr
 from ..studio.live2dviewer_mod_project import PROJECT_FILE_NAME
-from . import routes
 from .components.psd_dialogs import show_comparison
 from .components.tool_dialogs import show_guide, show_mapping
 from .services import pickers
@@ -149,8 +148,7 @@ class Tooling:
                           f"{mod.project.project_name} · {skin['name']}", tr("Open", "前往", "開く"), self.show_mod)
 
     def show_mod(self) -> None:
-        self.tools.show(MOD)
-        self.shell.select(routes.TOOLS)
+        self.shell.show_tool(MOD)
 
     # ── PSDs ─────────────────────────────────────────────────────────────────
 

@@ -29,8 +29,6 @@ DEFAULTS: dict[str, Any] = {
     "language": "zh",
     "theme_mode": "auto",
     "text_scale": 1.0,
-    "startup_page": "library",
-    "rail_extended": True,
     "library_sort": "name",
     "render_fps": 60,
     "render_scale": 1.5,  # 2.0 halves the frame rate of a full-size stage (measured on an M5)
@@ -74,7 +72,6 @@ CHOICES: dict[str, tuple] = {
     "theme_mode": THEME_MODES,
     "library_sort": ("name", "recent", "added"),
     "text_scale": TEXT_SCALES,
-    "startup_page": ("library", "viewer", "editor", "extract", "tools"),
     "render_fps": RENDER_FPS,
     "render_scale": RENDER_SCALES,
     "backdrop": BACKDROPS,

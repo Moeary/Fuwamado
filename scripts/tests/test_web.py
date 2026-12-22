@@ -28,7 +28,7 @@ from app.server.guard import Guard
 from app.ui import routes
 from app.ui.components import folder_dialog
 from app.ui.services import transfer
-from app.ui.stores.tools import MCP, PSD
+from app.ui.stores.tools import CONVERT, PSD
 
 SERVER = mock.patch.dict(os.environ, {"FUWAMADO_EDITION": "server"})
 TOKEN = "a-token-of-the-tests"
@@ -170,7 +170,7 @@ class RemotePages(PageCase):
     async def test_pages_render(self):
         self.assertTrue(edition.remote())
         self.shell.select(routes.TOOLS)
-        for tool in (PSD, MCP):
+        for tool in (PSD, CONVERT):
             self.shell.tools.show(tool)
             await self.texts()
         for route in (routes.LIBRARY, routes.EXTRACT, routes.SETTINGS):

@@ -13,7 +13,7 @@ from ..tokens import TYPE, Size, Space
 
 
 @ft.component
-def McpTool():
+def McpPanel():
     shell = use_shell()
     store, tooling, run = shell.tools.mcp, shell.tooling, shell.page.run_task
     state, _ = ft.use_state(store.state)
@@ -52,5 +52,4 @@ def McpTool():
     if state.log:
         cards.append(card(shell, [ft.Text(tr("Log", "日志", "ログ"), style=text_style(TYPE.label)),
                                   note(shell, "\n".join(state.log[-40:]), selectable=True)]))
-    return ft.ListView(expand=True, spacing=Space.MD, controls=[
-        ft.Container(alignment=ft.Alignment.TOP_LEFT, content=ft.Container(width=Size.FORM_MAX_WIDTH, content=ft.Column(tight=True, spacing=Space.MD, controls=cards)))])
+    return ft.Column(tight=True, spacing=Space.MD, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=cards)

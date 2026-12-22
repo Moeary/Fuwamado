@@ -24,6 +24,7 @@ from ..services.notify import notice
 
 _log = logging.getLogger(__name__)
 
+FILES, WORKSHOP = "files", "workshop"
 READY, RUNNING, DONE, FAILED, SKIPPED = "ready", "running", "done", "failed", "skipped"
 CHECKED_LIVE2D, CHECKED_NONE, CHECK_FAILED = "live2d", "none", "check-failed"  # results of a deep check
 LOG_LINES = 400
@@ -54,7 +55,7 @@ class WorkshopItem:
 @ft.observable
 @dataclass
 class ExtractState:
-    source: str = "files"  # or "workshop"
+    source: str = FILES
     tasks: tuple[Task, ...] = ()
     analyzing: bool = False
     running: bool = False

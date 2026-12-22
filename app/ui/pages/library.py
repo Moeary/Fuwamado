@@ -11,6 +11,8 @@ from ..components.model_card import ASPECT, model_card
 from ..components.page_frame import message, page_frame
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
+from ..stores.extract import FILES, WORKSHOP
+from ..stores.tools import CONVERT, MOD, PSD
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Size, Space
 
@@ -42,9 +44,29 @@ def _filters(shell) -> ft.Control:
     ])
 
 
+def _import_menu(shell) -> ft.Control:
+    """What is not a model yet, or many files at once; single files and packages open directly."""
+    def item(text: str, icon, action, *args) -> ft.PopupMenuItem:
+        return ft.PopupMenuItem(content=text, icon=icon, on_click=lambda _e: action(*args))
+
+    items = [item(tr("Packages and Unity files…", "资源包与 Unity 文件…", "パッケージ・Unity ファイル…"), AppIcon.PACKAGE, shell.show_extract, FILES)]
+    if not edition.remote():  # Steam is on the user's computer
+        items.append(item(tr("Steam Workshop…", "Steam 创意工坊…", "Steam ワークショップ…"), AppIcon.WORKSHOP, shell.show_extract, WORKSHOP))
+    items += [ft.PopupMenuItem(),
+              item(tr("Convert Spine versions…", "批量转换 Spine 版本…", "Spine のバージョンを一括変換…"), AppIcon.CONVERT, shell.show_tool, CONVERT),
+              item(tr("Write PSDs back…", "批量回写 PSD…", "PSD を書き戻す…"), AppIcon.LAYERS, shell.show_tool, PSD),
+              item(tr("ViewerEX click-to-change projects…", "ViewerEX 换装工程…", "ViewerEX 着せ替え…"), AppIcon.WARDROBE, shell.show_tool, MOD)]
+    color = palette_for(shell.page).primary
+    return ft.PopupMenuButton(items=items, tooltip=tr("Import and convert", "导入与转换", "読み込みと変換"), content=ft.Container(
+        padding=ft.Padding.symmetric(horizontal=Space.MD, vertical=Space.SM), content=ft.Row(tight=True, spacing=Space.SM, controls=[
+            ft.Icon(AppIcon.IMPORT, size=Size.ICON, color=color),
+            ft.Text(tr("Import", "导入", "読み込み"), style=text_style(TYPE.label, color=color))])))
+
+
 def _open_actions(shell) -> list[ft.Control]:
     run = shell.page.run_task
     return [
+        _import_menu(shell),
         ft.OutlinedButton(tr("Open file", "打开文件", "ファイルを開く"), icon=AppIcon.OPEN_FILE,
                           on_click=lambda _e: run(shell.pick_model)),
         ft.FilledButton(tr("Add folder", "添加文件夹", "フォルダーを追加"), icon=AppIcon.ADD_FOLDER,

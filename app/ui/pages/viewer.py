@@ -65,10 +65,10 @@ def _stage(shell) -> ft.Control:
 
 @cache
 def _picture_data(path: str, _stamp: int) -> tuple[bytes | str, str]:
-    """What the client can show, and "size · format". It reads TGA and BMP itself only on some systems."""
+    """What the client can show, and "size · format". It never reads PSD, and TGA and BMP only on some systems."""
     with Image.open(path) as image:
         details = f"{image.width} × {image.height} · {image.format}"
-        if image.format not in ("TGA", "BMP"):
+        if image.format not in ("TGA", "BMP", "PSD"):
             return pictures.source(path), details
         data = io.BytesIO()
         image.convert("RGBA").save(data, "PNG")

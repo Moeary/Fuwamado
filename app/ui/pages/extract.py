@@ -14,10 +14,11 @@ from ..components.page_frame import message, page_frame
 from ..icons import AppIcon
 from ..stores import extract as store_module
 from ..stores.app_state import use_shell
+from ..stores.extract import FILES
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Size, Space
 
-FILES, WORKSHOP = "files", "workshop"
+LOG_HEIGHT = 240
 
 
 def content_label(plan: ExtractTaskPlan) -> str:
@@ -161,11 +162,11 @@ def _log(shell) -> ft.Control:
     palette = palette_for(shell.page)
     colors = {"ERROR": palette.danger.fg, "WARNING": palette.warning.fg}
     lines = shell.extract.state.log
-    return card(shell, [
-        ft.Text(tr("Log", "日志", "ログ"), style=text_style(TYPE.label)),
-        ft.ListView(expand=True, auto_scroll=True, controls=[
-            ft.Text(line, style=text_style(TYPE.meta, color=colors.get(level, palette.on_surface_variant)),
-                    selectable=True) for level, line in lines])], expand=True)
+    return card(shell, [ft.ExpansionTile(
+        title=ft.Text(tr("Log", "日志", "ログ"), style=text_style(TYPE.label)), dense=True, tile_padding=0, controls=[
+            ft.Container(height=LOG_HEIGHT, content=ft.ListView(expand=True, auto_scroll=True, controls=[
+                ft.Text(line, style=text_style(TYPE.meta, color=colors.get(level, palette.on_surface_variant)),
+                        selectable=True) for level, line in lines]))])])
 
 
 def _files(shell) -> ft.Control:
@@ -176,7 +177,7 @@ def _files(shell) -> ft.Control:
         return ft.Column(expand=True, spacing=Space.MD, controls=[ft.Container(expand=3, content=queue), _options(shell)])
     return ft.Row(expand=True, spacing=Space.LG, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
         queue, ft.Container(width=Size.INSPECTOR + 40, content=ft.Column(spacing=Space.MD, controls=[
-            _options(shell), _log(shell)]))])
+            _options(shell), *([_log(shell)] if shell.extract.state.log else [])]))])
 
 
 def _size(value: int) -> str:
@@ -239,12 +240,8 @@ def _workshop(shell) -> ft.Control:
 def ExtractPage():
     shell = use_shell()
     state, _ = ft.use_state(shell.extract.state)
-    sources = choice(state.source, {FILES: tr("Files", "本地文件", "ファイル"),
-                                    WORKSHOP: tr("Steam Workshop", "Steam 创意工坊", "Steam ワークショップ")},
-                     shell.extract.set_source)
-    body = _files(shell) if state.source == FILES else _workshop(shell)
-    actions = _add_buttons(shell) if state.source == FILES and state.tasks else []
-    if edition.remote():  # Steam is on the user's computer
-        sources, body = ft.Container(), _files(shell)
-    return page_frame(shell, tr("Extract", "解包", "展開"), ft.Container(
-        expand=True, padding=ft.Padding.only(bottom=Space.LG), content=body), actions=[sources, *actions])
+    files = state.source == FILES or edition.remote()  # Steam is on the user's computer
+    title = tr("Extract packages", "解包资源包", "パッケージを展開") if files else tr("Steam Workshop", "Steam 创意工坊", "Steam ワークショップ")
+    return page_frame(shell, title, ft.Container(
+        expand=True, padding=ft.Padding.only(bottom=Space.LG), content=_files(shell) if files else _workshop(shell)),
+        actions=_add_buttons(shell) if files and state.tasks else [], back=True)

@@ -1,4 +1,4 @@
-"""Settings: general, results, the editor, programs and runtimes, about."""
+"""Settings: general with results, the editor, programs and runtimes, the AI assistant, about."""
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +15,6 @@ from ...paths import app_data_dir
 from ...studio import tool_install, toolchain
 from ...studio.settings_manager import SettingsManager
 from ...version import __version__
-from .. import routes
 from ..components.form import badge, choice, group, number_input, path_input, row
 from ..components.page_frame import page_frame
 from ..components.shortcut_list import ShortcutList
@@ -24,9 +23,10 @@ from ..stores.app_state import use_shell
 from ..stores.convert import TARGETS
 from ..stores.stage import runtime_message
 from ..tokens import Size, Space
+from .settings_mcp import McpPanel
 
 LANGUAGE_NAMES = {"zh": "简体中文", "en": "English", "ja": "日本語"}
-GENERAL, RESULTS, EDITOR, PROGRAMS, ABOUT = "general", "results", "editor", "programs", "about"
+GENERAL, EDITOR, PROGRAMS, ASSISTANT, ABOUT = "general", "editor", "programs", "assistant", "about"
 
 
 def _switch(shell, key: str, *, disabled: bool = False) -> ft.Switch:
@@ -62,9 +62,6 @@ def _general(shell) -> list[ft.Control]:
             row(shell, tr("Language", "语言", "言語"), choice(state.language, LANGUAGE_NAMES, shell.set_language)),
             row(shell, tr("Text size", "文字大小", "文字サイズ"), choice(
                 app_config.get("text_scale"), {v: f"{v:.0%}" for v in TEXT_SCALES}, shell.set_text_scale)),
-            row(shell, tr("Start with", "启动时显示", "起動時の画面"), ft.Dropdown(
-                value=app_config.get("startup_page"), dense=True, width=180, options=[ft.DropdownOption(key=d, text=routes.label(d)) for d in routes.PRIMARY],
-                on_select=lambda e: shell.set_setting("startup_page", e.control.value))),
         ]),
         group(shell, tr("Library folders", "资源库文件夹", "ライブラリのフォルダー"), _folders(shell)),
         group(shell, tr("Rendering", "渲染", "レンダリング"), [
@@ -77,6 +74,7 @@ def _general(shell) -> list[ft.Control]:
                 tr("2× is sharp on high-density screens and costs more.", "2× 在高分屏上更清晰，开销也更大。",
                    "2× は高精細画面で鮮明ですが、負荷も増えます。")),
         ]),
+        *_results(shell),
     ]
 
 
@@ -250,10 +248,10 @@ def SettingsPage():
     shell = use_shell()
     ft.use_state(shell.library.state)
     section = shell.state.settings_section
-    tabs = choice(section, {GENERAL: tr("General", "通用", "一般"), RESULTS: tr("Results", "输出与转换", "出力と変換"), EDITOR: tr("Editor", "编辑器", "エディター"),
-                            PROGRAMS: tr("Programs", "运行时与程序", "プログラム"), ABOUT: tr("About", "关于", "情報")},
-                  lambda v: setattr(shell.state, "settings_section", v))
-    groups = {GENERAL: _general, RESULTS: _results, EDITOR: _editor, PROGRAMS: _program_page, ABOUT: _about}[section](shell)
+    tabs = choice(section, {GENERAL: tr("General", "通用", "一般"), EDITOR: tr("Editor", "编辑器", "エディター"),
+                            PROGRAMS: tr("Programs", "运行时与程序", "プログラム"), **({} if edition.remote() else {ASSISTANT: tr("AI assistant", "AI 助手", "AI")}),
+                            ABOUT: tr("About", "关于", "情報")}, lambda v: setattr(shell.state, "settings_section", v))
+    groups = {GENERAL: _general, EDITOR: _editor, PROGRAMS: _program_page, ASSISTANT: lambda _shell: [McpPanel()], ABOUT: _about}[section](shell)
     return page_frame(shell, tr("Settings", "设置", "設定"), ft.ListView(
         key=section, expand=True, spacing=Space.XL, padding=ft.Padding.only(bottom=Space.XXL), controls=groups),
         below=ft.Row(controls=[tabs], scroll=ft.ScrollMode.AUTO), max_width=Size.FORM_MAX_WIDTH + 2 * shell.state.layout.page_padding)

@@ -40,6 +40,11 @@ class PsdStore(Jobs):
             state.name = psds[0].stem if psds else ""
         state.psds, state.outcome = psds, None
 
+    @staticmethod
+    def recognizes(path: Path) -> bool:
+        """Whether a PSD was exported from a model, so that it can be written back."""
+        return path.suffix.lower() == ".psd" and psd_tasks.metadata_of(path).is_file()
+
     def add(self, paths) -> None:
         self._set(tuple(dict.fromkeys((*self.state.psds, *(Path(p).resolve() for p in paths)))))
 

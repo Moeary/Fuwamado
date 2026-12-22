@@ -175,7 +175,6 @@ class Size:
     ICON_NAV = 24
     ICON_EMPTY = 48  # the picture of an empty page
     NAV_RAIL = 72
-    NAV_RAIL_EXTENDED = 200
     NAV_BAR = 64
     NAV_INDICATOR_WIDTH = 56  # the rail's selection pill (Material 3)
     NAV_INDICATOR_HEIGHT = 32

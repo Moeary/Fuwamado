@@ -265,7 +265,6 @@ def build_theme(
             selected_label_text_style=nav_selected,
             unselected_label_text_style=nav_unselected,
             min_width=Size.NAV_RAIL,
-            min_extended_width=Size.NAV_RAIL_EXTENDED,
             use_indicator=True,
             elevation=0,
         ),

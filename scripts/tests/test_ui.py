@@ -47,7 +47,8 @@ class PagesTest(PageCase):
     async def test_settings(self):
         shell = self.shell
         shell.select(routes.SETTINGS)
-        for section, text in (("general", tr("Text size", "文字大小", "")), ("results", tr("Folder for results", "输出目录", "")),
+        for section, text in (("general", tr("Text size", "文字大小", "")), ("general", tr("Folder for results", "输出目录", "")),
+                              ("assistant", tr("Folder for results", "输出工作区", "")),
                               ("programs", "FFmpeg"), ("about", tr("Data folder", "数据文件夹", ""))):
             shell.state.settings_section = section
             self.assertIn(text, await self.texts(), section)

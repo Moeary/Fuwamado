@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import flet as ft
 
+from ...i18n import tr
+from ..icons import AppIcon
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Size, Space
 
 
 def page_frame(shell, title: str, body: ft.Control, *, actions: list[ft.Control] | None = None,
-               below: ft.Control | None = None, max_width: float = Size.GRID_MAX_WIDTH) -> ft.Control:
+               below: ft.Control | None = None, back: bool = False, max_width: float = Size.GRID_MAX_WIDTH) -> ft.Control:
+    """``back`` is for a page that was opened from another one."""
     padding = shell.state.layout.page_padding
+    lead = [ft.IconButton(icon=AppIcon.BACK, tooltip=tr("Back", "返回", "戻る"), on_click=lambda _e: shell.go_back())] if back else []
     rows: list[ft.Control] = [ft.Row(vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-        ft.Text(title, style=text_style(TYPE.page_title_compact), expand=True, max_lines=1,
+        *lead, ft.Text(title, style=text_style(TYPE.page_title_compact), expand=True, max_lines=1,
                 overflow=ft.TextOverflow.ELLIPSIS),
         *(actions or []),
     ])]

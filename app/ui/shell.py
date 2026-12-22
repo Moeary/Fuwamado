@@ -32,7 +32,7 @@ from .stores.editor import EditorStore
 from .stores.extract import ExtractStore
 from .stores.jobs import REFUSED
 from .stores.library import LibraryStore
-from .stores.tools import ToolsStore
+from .stores.tools import PSD, ToolsStore
 from .stores.viewer import READY, ViewerStore
 from .theme import apply_theme, resolve_mode, set_text_scale
 from .tooling import Tooling
@@ -50,8 +50,7 @@ class Shell:
             app_config.set("language", language_override)
         set_text_scale(app_config.get("text_scale"))
         self.state = AppState(
-            destination=app_config.get("startup_page"),
-            layout=LayoutState(*size, app_config.get("rail_extended")),
+            layout=LayoutState(*size),
             language=current_language(),
             theme_mode=theme_override or app_config.get("theme_mode"),
         )
@@ -64,6 +63,8 @@ class Shell:
         self.tooling = Tooling(self)
         self.key_catcher = None  # gets the next pressed key while a shortcut is being recorded
         self.typing = False  # a text field has the focus: letters are text, not shortcuts
+        self._stage = routes.VIEWER  # how the stage was last used
+        self._back = routes.LIBRARY
         self._resize: asyncio.TimerHandle | None = None
         self._size = (0.0, 0.0)
 
@@ -102,10 +103,35 @@ class Shell:
     # ── navigation ───────────────────────────────────────────────────────────
 
     def select(self, destination: str) -> None:
+        if destination in routes.STAGE:
+            self._stage = destination
+        if destination in routes.SECONDARY and self.state.destination not in routes.SECONDARY:
+            self._back = self.state.destination
         self.state.destination = destination
 
+    def enter(self, entry: str) -> None:
+        """An entry of the rail; the stage opens as it was left."""
+        self.select(self._stage if entry == routes.VIEWER else entry)
+
+    def go_back(self) -> None:
+        """From extraction or a tool to where it was opened."""
+        self.select(self._back)
+
+    def show_tool(self, tool: str) -> None:
+        self.tools.show(tool)
+        self.select(routes.TOOLS)
+
+    def show_extract(self, source: str) -> None:
+        self.extract.set_source(source)
+        self.select(routes.EXTRACT)
+
     async def open_model(self, path: str | Path) -> None:
-        self.state.destination = routes.VIEWER
+        """Show anything; a PSD that was exported from a model goes to where it can be written back."""
+        if self.tools.psd.recognizes(Path(path)):
+            self.tools.psd.add([path])
+            self.show_tool(PSD)
+            return
+        self.select(routes.VIEWER)
         await self.viewer.open_source(path)
 
     async def pick_model(self) -> None:
@@ -302,11 +328,6 @@ class Shell:
         updated = replace(self.state.layout, width=self._size[0], height=self._size[1])
         if updated != self.state.layout:
             self.state.layout = updated
-
-    def toggle_rail(self) -> None:
-        extended = not self.state.layout.rail_preference
-        app_config.set("rail_extended", extended)
-        self.state.layout = replace(self.state.layout, rail_preference=extended)
 
     def set_theme_mode(self, mode: str) -> None:
         app_config.set("theme_mode", mode)

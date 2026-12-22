@@ -1,4 +1,4 @@
-"""The tools page: which tool is shown, and the store of each."""
+"""Which tool is shown, and the store of each; the MCP server is in the settings."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -12,7 +12,7 @@ from .mcp import McpStore
 from .mod import ModStore
 from .psd_files import PsdStore
 
-CONVERT, MOD, PSD, MCP = "convert", "mod", "psd", "mcp"
+CONVERT, MOD, PSD = "convert", "mod", "psd"
 
 
 @ft.observable

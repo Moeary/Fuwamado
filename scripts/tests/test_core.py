@@ -36,10 +36,10 @@ class SettingsTest(TempCase):
 
     def test_damaged_files_and_values_fall_back(self):
         path = self.folder / "settings.json"
-        for text in ("{", "[]", '{"theme_mode": "pink", "render_fps": "60", "rail_extended": 1}'):
+        for text in ("{", "[]", '{"theme_mode": "pink", "render_fps": "60", "recovery": 1}'):
             path.write_text(text, encoding="utf-8")
             settings = Settings(path)
-            for key in ("theme_mode", "render_fps", "rail_extended"):
+            for key in ("theme_mode", "render_fps", "recovery"):
                 self.assertEqual(settings.get(key), DEFAULTS[key], (text, key))
 
     def test_rejects_values_outside_the_choices(self):

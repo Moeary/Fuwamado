@@ -26,7 +26,7 @@ from .models import IMAGE
 
 _log = logging.getLogger(__name__)
 
-IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tga")
+IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tga", ".psd")
 PACKAGES = (".lpk", ".wpk", ".unity3d", ".bundle", ".assets", ".ab")
 ARCHIVES = (".zip", ".7z", ".rar", ".tar", ".tgz", ".gz", ".xz")
 MAX_IMAGES = 2000
