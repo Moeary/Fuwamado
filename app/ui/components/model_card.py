@@ -7,6 +7,7 @@ from ...core.models import LibraryEntry
 from ...i18n import tr
 from ...presentation.library_view import kind_label
 from ..icons import AppIcon, StateIcon
+from ..services import pictures
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Size, Space
 
@@ -17,7 +18,7 @@ def _picture(shell, entry: LibraryEntry) -> ft.Control:
     palette = palette_for(shell.page)
     thumbnails = shell.library.thumbnails
     if path := thumbnails.cached(entry):
-        return ft.Image(src=str(path), fit=ft.BoxFit.CONTAIN, expand=True, gapless_playback=True)
+        return ft.Image(src=pictures.source(path), fit=ft.BoxFit.CONTAIN, expand=True, gapless_playback=True)
     runtimes = shell.state.runtimes
     if runtimes is not None and (thumbnails.failed(entry) or not runtimes.plays(entry.kind)):
         return ft.Icon(AppIcon.NO_PICTURE, size=Size.ICON_EMPTY, color=palette.outline)

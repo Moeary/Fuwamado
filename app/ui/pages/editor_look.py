@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import flet as ft
 
+from ... import edition
 from ...i18n import tr
 from ...studio.psd_tasks import MESH
-from ..components.form import badge, note
+from ..components.form import badge, note, reveal_look
 from ..components.stage import backdrop
 from ..icons import AppIcon
 from ..stores.appearance import ORIGINAL
@@ -79,6 +80,8 @@ def _textures(shell, doc) -> list[ft.Control]:
               lambda: run(editing.edit_texture)),
         _icon(AppIcon.PICTURE, tr("Replace with a picture", "替换为图片", "画像に差し替え"), lambda: run(editing.replace_texture)),
         _icon(AppIcon.SAVE, tr("Save as a file", "另存为文件", "ファイルに保存"), lambda: run(editing.save_texture))]
+    if edition.remote():  # the other program would open where the server is
+        del tools[0]
     width, height = sizes[look.texture]
     title = tr("Textures", "贴图", "テクスチャ") + f"  {width} × {height}"
     parts = [_head(shell, title, tools)]
@@ -106,9 +109,10 @@ def _psds(shell, doc) -> list[ft.Control]:
     parts.append(ft.Column(spacing=1, tight=True, controls=[_line(
         shell, f.name, f"{_when(f.created)}  ·  {tr('As posed', '人物姿态', 'ポーズ') if f.mode == MESH else tr('Texture layers', '图集拆层', 'テクスチャ')}",
         tooltip=str(f.path), key=f"psd:{f.path}", tail=[
+            _icon(AppIcon.UPLOAD, tr("Send the edited PSD", "上传编辑后的 PSD", "編集した PSD を送る"), lambda f=f: run(editing.replace_psd, f.path)) if edition.remote() else
             _icon(AppIcon.PAINT, tr("Edit the PSD", "编辑 PSD", "PSD を編集"), lambda f=f: run(editing.edit_psd, f.path)),
             _icon(AppIcon.WRITE_BACK, tr("Write back", "回写", "書き戻す"), lambda f=f: editing.write_back(f.path), disabled=busy),
-            _icon(AppIcon.REVEAL, tr("Show the file", "显示文件", "ファイルを表示"), lambda f=f: run(shell.reveal, f.path))]) for f in files]))
+            _icon(*reveal_look(tr("Show the file", "显示文件", "ファイルを表示")).values(), lambda f=f: run(shell.reveal, f.path))]) for f in files]))
     if versions:
         parts.append(_head(shell, tr("Written back", "回写版本", "書き戻しの履歴"), []))
         active = doc.session.active_skin_id

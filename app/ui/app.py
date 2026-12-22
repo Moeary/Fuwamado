@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from .. import edition
 from . import routes
 from .components.navigation import build_rail
 from .pages.editor import EditorPage
@@ -42,6 +43,9 @@ def mount(page: ft.Page, *, size: tuple[float, float], theme_override: str = "",
     page.on_keyboard_event = shell.editing.on_key
     shell.apply_theme()
     page.render(App, shell)
+    if edition.remote():
+        page.update()
+        return shell
 
     async def on_window_event(event: ft.WindowEvent) -> None:
         if event.type == ft.WindowEventType.CLOSE:

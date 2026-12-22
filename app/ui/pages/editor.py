@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from ... import edition
 from ...config import app_config
 from ...core.models import LIVE2D
 from ...i18n import tr
@@ -44,7 +45,7 @@ def _status(shell) -> str:
         return tr("Recovered copy, not saved yet", "恢复的副本，尚未保存", "復元したコピー（未保存）")
     if state.recovery_time and state.dirty:
         return tr(f"Recovery point {state.recovery_time}", f"恢复点 {state.recovery_time}", f"復元ポイント {state.recovery_time}")
-    return state.saved
+    return "" if edition.remote() else state.saved
 
 
 def _bar(shell) -> ft.Control:
@@ -261,7 +262,7 @@ def EditorPage():
     if state.phase == FAILED:
         actions: list[ft.Control] = [ft.OutlinedButton(tr("Open another", "打开其他模型", "別のモデルを開く"), icon=AppIcon.OPEN_FILE,
                                                        on_click=lambda _e: run(editing.pick))]
-        if state.needs_live2d:
+        if state.needs_live2d and not edition.remote():
             actions.append(ft.FilledButton(tr("Set up Live2D", "启用 Live2D", "Live2D を有効化"),
                                            on_click=lambda _e: run(shell.set_up_live2d)))
         return message(shell, AppIcon.ERROR, tr(f"Could not edit {state.name}", f"无法编辑 {state.name}", f"{state.name} を編集できません"),

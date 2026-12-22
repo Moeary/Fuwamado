@@ -1,13 +1,16 @@
 """What the buttons of the tools page do: ask for files and names, run the job, say how it went."""
 from __future__ import annotations
 
+import asyncio
 import shutil
 import uuid
 from pathlib import Path
 
 import flet as ft
 
+from .. import edition
 from ..bootstrap import temp_dir
+from ..core import psd_moved
 from ..i18n import tr
 from ..studio.live2dviewer_mod_project import PROJECT_FILE_NAME
 from . import routes
@@ -38,8 +41,12 @@ class Tooling:
 
     async def add_skeletons(self, *, folder: bool = False) -> None:
         title = tr("Add Spine skeletons", "添加 Spine 骨骼", "Spine スケルトンを追加")
-        paths = [await pickers.pick_folder(title)] if folder else await pickers.pick_files(title, ["json", "skel", "bytes"])
-        paths = [p for p in paths if p]
+        skeletons, beside = ("json", "skel", "bytes"), ("atlas", "png", "jpg", "jpeg", "webp")
+        if folder:
+            paths = [p for p in [await pickers.pick_folder(title)] if p]
+        else:  # the desktop finds the atlas and pictures beside a skeleton; elsewhere they are sent with it
+            kinds = [*skeletons, *beside] if edition.remote() else [*skeletons]
+            paths = [p for p in await pickers.pick_files(title, kinds) if p.lower().rsplit(".", 1)[-1] in skeletons]
         if not paths:
             return
         added = await self.shell.attempt(tr("Could not read the files", "无法读取文件", "ファイルを読み取れません"), self.tools.convert.add(paths))
@@ -117,7 +124,9 @@ class Tooling:
     async def export_mod(self) -> None:
         mod = self.tools.mod
         target = await self._mod(tr("Export failed", "导出失败", "書き出しに失敗しました"), mod.export(mod_folder() / "exports"))
-        if target is not None:
+        if target is not None and edition.remote():
+            await self.shell.saved(tr("Package exported", "换装包已导出", "パッケージを書き出しました"), target)
+        elif target is not None:
             self.shell.notify("success", tr("Package exported", "换装包已导出", "パッケージを書き出しました"), str(target),
                               tr("Show", "打开", "表示"), lambda: self._run(self.shell.reveal, target))
 
@@ -146,7 +155,28 @@ class Tooling:
     # ── PSDs ─────────────────────────────────────────────────────────────────
 
     async def add_psds(self) -> None:
-        self.tools.psd.add(await pickers.pick_files(tr("Add PSD files", "添加 PSD 文件", "PSD を追加"), ["psd"]))
+        if edition.remote():
+            await self._receive_psds()
+        else:
+            self.tools.psd.add(await pickers.pick_files(tr("Add PSD files", "添加 PSD 文件", "PSD を追加"), ["psd"]))
+
+    async def _receive_psds(self) -> None:
+        """A PSD needs the unchanged model of its project, so the whole project folder is sent."""
+        folder = await pickers.pick_folder(tr("Add a PSD project folder", "添加 PSD 工程文件夹", "PSD プロジェクトのフォルダーを追加"))
+        if not folder:
+            return
+        root = Path(folder).resolve()
+        if root.is_relative_to(temp_dir().resolve()):
+            good, bad = await asyncio.to_thread(psd_moved.receive, root)
+        else:  # a shared folder of the server: nothing moved, and nothing in it is changed
+            good, bad = sorted(root.rglob("*.psd")), []
+        self.tools.psd.add(good)
+        if bad or not good:
+            self.shell.notify("warning", tr("Some PSDs cannot be used", "部分 PSD 无法使用", "使えない PSD があります") if good
+                              else tr("No usable PSD found", "没有找到可用的 PSD", "使える PSD がありません"),
+                              tr("Send the whole project folder, with its snapshots folder and the .lpkpsd.json files.",
+                                 "请发送完整的工程文件夹，其中须有 snapshots 文件夹与 .lpkpsd.json。",
+                                 "snapshots フォルダーと .lpkpsd.json を含むプロジェクト全体を送ってください。"))
 
     async def pick_metadata(self) -> None:
         paths = await pickers.pick_files(tr("Choose its .lpkpsd.json", "选择对应的 .lpkpsd.json", "対応する .lpkpsd.json を選択"), ["json"], multiple=False)
@@ -160,7 +190,7 @@ class Tooling:
     async def write_back(self) -> None:
         outcome = await self.shell.attempt(tr("Could not write the PSD back", "PSD 回写失败", "PSD を書き戻せませんでした"), self.tools.psd.write_back())
         if outcome is not None:
-            self.shell.notify("success", tr("Textures written", "贴图已生成", "テクスチャを書き出しました"), str(outcome.path))
+            await self.shell.saved(tr("Textures written", "贴图已生成", "テクスチャを書き出しました"), outcome.path)
 
     async def compare(self) -> None:
         report = await self.shell.attempt(tr("Could not compare", "对比失败", "比較できませんでした"), self.tools.psd.compare())

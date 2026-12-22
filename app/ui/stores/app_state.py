@@ -28,19 +28,31 @@ class AppState:
 
 
 ShellContext = ft.create_context(None)
-_mounted: list = []  # the one window's shell, see use_shell
+_shells: dict[str, object] = {}  # by session: a window has one, a server one for each tab; see use_shell
 
 
 def register_shell(shell) -> None:
-    _mounted[:] = [shell]
+    _shells[shell.page.session.id] = shell
+
+
+def forget_shell(shell) -> None:
+    for key in [k for k, known in _shells.items() if known is shell]:
+        del _shells[key]
+
+
+def _registered():
+    try:
+        return _shells[ft.context.page.session.id]
+    except (RuntimeError, KeyError):  # the desktop client renders some updates outside any page's context
+        return next(reversed(_shells.values()))
 
 
 def use_shell():
-    """The window's ``Shell``; the component re-renders when the app state changes.
+    """The ``Shell`` of this window or tab; the component re-renders when the app state changes.
 
     Flet 1.1 loses the context of a component that re-renders on its own inside
     a skipped parent, so the registered shell stands in.
     """
-    shell = ft.use_context(ShellContext) or _mounted[0]
+    shell = ft.use_context(ShellContext) or _registered()
     ft.use_state(shell.state)
     return shell

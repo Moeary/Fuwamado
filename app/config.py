@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from . import edition
 from .paths import app_data_dir
 
 _log = logging.getLogger(__name__)
@@ -62,6 +63,11 @@ DEFAULTS: dict[str, Any] = {
     "tool_spine_editor": "",
     "tool_image_viewer": "",
 }
+if edition.current() == edition.SERVER:  # every frame is compressed and sent over the network
+    DEFAULTS.update(render_fps=30, render_scale=1.0)
+elif edition.in_browser():
+    DEFAULTS.update(render_fps=30)
+
 # Values a key may hold; anything else falls back to the default.
 CHOICES: dict[str, tuple] = {
     "language": LANGUAGES,

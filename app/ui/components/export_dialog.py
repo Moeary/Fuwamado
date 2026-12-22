@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import flet as ft
 
+from ... import edition
 from ...core.animation_render import ExportOptions
 from ...i18n import tr
 from ...studio.animation_export import FORMATS, VIDEO_FORMATS, estimated_memory
@@ -71,7 +72,7 @@ def ExportForm(player, start: float, end: float, speed: float, on_export):
     return ft.Column(tight=True, width=Size.DIALOG_MAX_WIDTH, spacing=Space.SM, controls=[
         row(shell, tr("Format", "格式", "形式"), choice(
             options.format, {f: "PNG" + tr(" sequence", " 序列", " 連番") if f == "png" else f.upper() if video or f != "webp" else "WebP"
-                             for f in FORMATS}, lambda f: set_options(replace(options, format=f)))),
+                             for f in FORMATS if f not in VIDEO_FORMATS or not edition.in_browser()}, lambda f: set_options(replace(options, format=f)))),
         row(shell, tr("Size (pixels)", "尺寸（像素）", "サイズ（ピクセル）"), ft.Row(tight=True, controls=[
             number("width", tr("Width", "宽", "幅"), int), number("height", tr("Height", "高", "高さ"), int)])),
         row(shell, tr("Range (seconds)", "范围（秒）", "範囲（秒）"), ft.Row(tight=True, controls=[

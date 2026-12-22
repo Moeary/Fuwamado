@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from ...core.library import Library
 from ...core.models import LibraryEntry
 from ...core.thumbnails import ThumbnailQueue
 from ...i18n import tr
-from ...paths import app_data_dir
+from ...paths import app_data_dir, received_dir
 from ...presentation import library_view
 from ...presentation.library_view import Query
 from ..services.notify import notice
@@ -96,8 +97,15 @@ class LibraryStore:
         await self.reload()
         await self.rescan((path,))
 
+    @staticmethod
+    def received(folder: str) -> bool:
+        """Whether the app itself holds these files, as sent by the user."""
+        return Path(folder).is_relative_to(received_dir().resolve()) and Path(folder) != received_dir().resolve()
+
     async def remove_folder(self, folder: str) -> None:
         await asyncio.to_thread(self.library.remove_folder, folder)
+        if self.received(folder):
+            await asyncio.to_thread(shutil.rmtree, folder, True)
         await self.reload()
 
     async def rescan(self, folders: tuple[str, ...] | None = None) -> None:

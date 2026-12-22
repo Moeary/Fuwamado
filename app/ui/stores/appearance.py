@@ -237,5 +237,17 @@ class Appearance:
             raise
         return {**report, "folder": folder}
 
+    async def replace_psd(self, path: Path, edited: Path) -> bool:
+        def work() -> bool:
+            with edited.open("rb") as stream:
+                if stream.read(4) != b"8BPS":
+                    raise ValueError(tr("The file is not a PSD.", "文件不是 PSD。", "PSD ファイルではありません。"))
+            shutil.copyfile(edited, path)
+            return True
+
+        done = await asyncio.to_thread(work)
+        self._changed()
+        return done
+
     async def edit_psd(self, path: Path) -> None:
         await asyncio.to_thread(desktop.open_with, path, toolchain.find_photoshop())

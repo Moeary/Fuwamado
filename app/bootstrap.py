@@ -13,7 +13,7 @@ import platform
 import sys
 
 from .logging_setup import setup_logging
-from .paths import app_data_dir, bundled_spine_home, is_packaged, live2d_home
+from .paths import app_data_dir, bundled_spine_home, is_packaged, live2d_home, temp_dir
 from .version import __version__
 
 
@@ -29,10 +29,6 @@ def prepare_environment(environ=os.environ) -> None:
     if bundled_spine_home().is_dir():
         environ.setdefault("FLET_SPINE_HOME", str(bundled_spine_home()))
     environ.setdefault("FLET_ANIM_LIVE2D_HOME", str(live2d_home()))
-
-
-def temp_dir():
-    return app_data_dir() / "temp"
 
 
 def prepare() -> None:

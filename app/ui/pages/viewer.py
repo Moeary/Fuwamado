@@ -8,16 +8,18 @@ from functools import cache
 import flet as ft
 from PIL import Image
 
+from ... import edition
 from ...config import app_config
 from ...core.models import IMAGE, LIVE2D
 from ...i18n import tr
 from ...presentation.library_view import kind_label
 from ..components.export_dialog import show_export
-from ..components.form import note
+from ..components.form import note, reveal_look
 from ..components.page_frame import message
 from ..components.split_handle import SplitHandle
 from ..components.stage import backdrop, backdrop_menu, player_layer, scroll_zoom, zoom_buttons
 from ..icons import AppIcon, StateIcon
+from ..services import pictures
 from ..stores.app_state import use_shell
 from ..stores.viewer import EMPTY, FAILED, LOADING, READY
 from ..theme import palette_for, text_style
@@ -67,7 +69,7 @@ def _picture_data(path: str, _stamp: int) -> tuple[bytes | str, str]:
     with Image.open(path) as image:
         details = f"{image.width} × {image.height} · {image.format}"
         if image.format not in ("TGA", "BMP"):
-            return path, details
+            return pictures.source(path), details
         data = io.BytesIO()
         image.convert("RGBA").save(data, "PNG")
         return data.getvalue(), details
@@ -104,7 +106,7 @@ def _picture_controls(shell) -> ft.Control:
             ft.IconButton(icon=AppIcon.NEXT, disabled=not several, tooltip=tr("Next", "下一个", "次へ"),
                           on_click=lambda _e: run(store.step, 1)),
             backdrop_menu(state, store.set_backdrop),
-            ft.IconButton(icon=AppIcon.REVEAL, tooltip=tr("Show in the file manager", "在文件管理器中显示", "ファイルマネージャーで表示"),
+            ft.IconButton(**reveal_look(tr("Show in the file manager", "在文件管理器中显示", "ファイルマネージャーで表示")),
                           on_click=lambda _e: run(shell.reveal, state.path))]))
 
 
@@ -278,6 +280,9 @@ def ViewerPage():
     if state.phase == EMPTY:
         return message(
             shell, AppIcon.MODEL, tr("Nothing open", "尚未打开模型", "モデルが開かれていません"),
+            tr("Pick a model in the library, or open a picture, LPK/WPK package, ZIP or model. For a model choose all of its files, or a ZIP of them.",
+               "在资源库里选择模型，或打开图片、LPK/WPK 资源包、ZIP、模型。打开模型时请同时选中它的全部文件，或选择打包好的 ZIP。",
+               "ライブラリから選ぶか、画像・LPK/WPK・ZIP・モデルを開いてください。モデルはすべてのファイルを選ぶか、ZIP にまとめてください。") if edition.remote() else
             tr("Pick a model in the library, or open a model, picture, LPK/WPK package, archive or folder.",
                "在资源库里选择模型，或打开模型、图片、LPK/WPK 资源包、压缩包、文件夹。",
                "ライブラリから選ぶか、モデル・画像・LPK/WPK・アーカイブ・フォルダーを開いてください。"),
@@ -287,7 +292,7 @@ def ViewerPage():
     if state.phase == FAILED:
         actions: list[ft.Control] = [ft.OutlinedButton(tr("Try again", "重试", "再試行"), icon=AppIcon.RESCAN,
                                                        on_click=lambda _e: run(store.reopen))]
-        if state.needs_live2d:
+        if state.needs_live2d and not edition.remote():
             actions.append(ft.FilledButton(tr("Set up Live2D", "启用 Live2D", "Live2D を有効化"),
                                            on_click=lambda _e: run(shell.set_up_live2d)))
         return message(shell, AppIcon.ERROR, tr(f"Could not open {state.name}", f"无法打开 {state.name}",

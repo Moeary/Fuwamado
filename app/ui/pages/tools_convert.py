@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import flet as ft
 
+from ... import edition
 from ...i18n import tr
 from ..components.columns import two_columns
-from ..components.form import badge, card, choice, job_bar, note, path_input
+from ..components.form import badge, card, choice, job_bar, note, path_input, reveal_look
 from ..components.page_frame import message
 from ..icons import AppIcon
 from ..stores.app_state import use_shell
@@ -41,7 +42,7 @@ def _item(shell, item: Item) -> ft.Control:
                           on_click=lambda _e: run(shell.open_model, result.skeleton_path)),
             ft.IconButton(icon=AppIcon.EDIT, tooltip=tr("Edit the result", "编辑结果", "結果を編集"),
                           on_click=lambda _e: run(shell.editing.open, result.skeleton_path)),
-            ft.IconButton(icon=AppIcon.REVEAL, tooltip=tr("Open the folder", "打开文件夹", "フォルダーを開く"),
+            ft.IconButton(**reveal_look(),
                           on_click=lambda _e: run(shell.reveal, result.output_dir))]
     parts.append(ft.IconButton(icon=AppIcon.REMOVE, tooltip=tr("Remove", "移除", "外す"), disabled=bool(store.state.busy),
                                on_click=lambda _e: store.remove(item.source)))
@@ -72,6 +73,11 @@ def ConvertTool():
                 *add, ft.IconButton(icon=AppIcon.CLEAR, tooltip=tr("Clear", "清空", "クリア"), disabled=busy, on_click=lambda _e: store.clear())]),
             ft.ListView(expand=True, spacing=Space.SM, controls=[_item(shell, i) for i in state.items])], expand=True)
     spine = store.editor
+    project: list[ft.Control] = [] if edition.remote() else [  # the official editor is a desktop program
+        ft.Checkbox(label=tr("Also make a .spine project", "同时生成 .spine 工程", ".spine プロジェクトも作成"), value=state.project and spine is not None,
+                    disabled=busy or spine is None or state.format != "json", on_change=lambda e: store.set_project(bool(e.control.value))),
+        note(shell, tr("Needs the official Spine editor and JSON.", "需要官方 Spine 编辑器与 JSON 格式。", "公式の Spine エディターと JSON が必要です。") if spine is None
+             else str(spine), lines=2)]
     options: list[ft.Control] = [
         ft.Text(tr("Convert to", "目标版本", "変換先"), style=text_style(TYPE.label)),
         ft.Dropdown(value=state.target, dense=True, editable=True, expand=True, disabled=busy, enable_search=False,
@@ -80,10 +86,7 @@ def ConvertTool():
         choice(state.format, {"json": "JSON", "skel": tr("Binary .skel", "二进制 .skel", "バイナリ .skel")}, store.set_format, disabled=busy),
         ft.Checkbox(label=tr("Straighten all curves", "移除曲线（改为线性）", "カーブを直線にする"), value=state.linear, disabled=busy,
                     on_change=lambda e: setattr(state, "linear", bool(e.control.value))),
-        ft.Checkbox(label=tr("Also make a .spine project", "同时生成 .spine 工程", ".spine プロジェクトも作成"), value=state.project and spine is not None,
-                    disabled=busy or spine is None or state.format != "json", on_change=lambda e: store.set_project(bool(e.control.value))),
-        note(shell, tr("Needs the official Spine editor and JSON.", "需要官方 Spine 编辑器与 JSON 格式。", "公式の Spine エディターと JSON が必要です。") if spine is None
-             else str(spine), lines=2),
+        *project,
         ft.Text(tr("Save results in", "输出到", "出力先"), style=text_style(TYPE.label)),
         path_input(shell, state.output, lambda v: setattr(state, "output", v.strip()), lambda: run(tooling.pick_convert_output), disabled=busy,
                    hint=tr("Beside each source", "各源文件旁", "元ファイルと同じ場所"))]

@@ -5,6 +5,7 @@ import asyncio
 import shutil
 from pathlib import Path
 
+from .. import edition
 from ..core.animation_render import safe_name
 from ..i18n import tr
 from .components.psd_dialogs import show_comparison, show_match, show_psd_export, show_write_back
@@ -52,7 +53,7 @@ class LookEditing:
 
     async def import_skin(self, *, folder: bool = False) -> None:
         title = tr("Import a skin from a model, package or picture", "从模型、资源包或图片导入皮肤", "モデル・パッケージ・画像からスキンを読み込む")
-        source = await pickers.pick_folder(title) if folder else next(iter(await pickers.pick_files(title, multiple=False)), "")
+        source = await (pickers.pick_folder(title) if folder else pickers.pick_source(title))
         if not source:
             return
         path = Path(source)
@@ -62,11 +63,11 @@ class LookEditing:
                        lambda name, mapping: self.look.import_skin(path, name, mapping))
 
     async def export_skin(self, skin: dict) -> None:
-        folder = await pickers.pick_folder(tr("Export the model with this skin to", "将带此皮肤的模型导出到", "このスキンのモデルの書き出し先"))
+        folder = await pickers.pick_target(tr("Export the model with this skin to", "将带此皮肤的模型导出到", "このスキンのモデルの書き出し先"))
         if folder:
             target = free_path(Path(folder), safe_name(f"{self.shell.editor.state.name} {skin['name']}"))
             if await self._try(tr("Export failed", "导出失败", "書き出しに失敗しました"), self.look.export_skin(skin["id"], target)):
-                self.shell.notify("success", tr("Model exported", "模型已导出", "モデルを書き出しました"), str(target))
+                await self.shell.saved(tr("Model exported", "模型已导出", "モデルを書き出しました"), target)
 
     async def export_package(self) -> None:
         doc, look = self.shell.editor.doc, self.look
@@ -76,12 +77,12 @@ class LookEditing:
                      lambda skins, trigger: self.shell.page.run_task(self._export_package, skins, trigger))
 
     async def _export_package(self, skins: tuple[str, ...], trigger: str | None) -> None:
-        folder = await pickers.pick_folder(tr("Export the package to", "将换装包导出到", "パッケージの書き出し先"))
+        folder = await pickers.pick_target(tr("Export the package to", "将换装包导出到", "パッケージの書き出し先"))
         if not folder:
             return
         target = free_path(Path(folder), safe_name(f"{self.shell.editor.state.name} ViewerEX"))
         if await self._try(tr("Export failed", "导出失败", "書き出しに失敗しました"), self.look.export_package(skins, trigger, target)):
-            self.shell.notify("success", tr("Package exported", "换装包已导出", "パッケージを書き出しました"), str(target))
+            await self.shell.saved(tr("Package exported", "换装包已导出", "パッケージを書き出しました"), target)
 
     # ── textures ─────────────────────────────────────────────────────────────
 
@@ -102,7 +103,10 @@ class LookEditing:
     async def save_texture(self) -> None:
         target = await pickers.pick_save(tr("Save the texture", "保存贴图", "テクスチャを保存"), self.look.texture_path().with_suffix(".png").name)
         if target:
-            await self._try(tr("Could not save", "保存失败", "保存できませんでした"), self.look.save_texture(Path(target).with_suffix(".png")))
+            path = Path(target).with_suffix(".png")
+            await self._try(tr("Could not save", "保存失败", "保存できませんでした"), self.look.save_texture(path))
+            if path.is_file():
+                await self.shell.saved(tr("Texture saved", "贴图已保存", "テクスチャを保存しました"), path)
 
     # ── PSDs ─────────────────────────────────────────────────────────────────
 
@@ -115,7 +119,11 @@ class LookEditing:
 
     async def _export_psd(self, wanted: PsdExport) -> None:
         path = await self._try(tr("Could not export the PSD", "PSD 导出失败", "PSD を書き出せませんでした"), self.look.export_psd(wanted))
-        if path is not None:
+        if path is not None and edition.remote():
+            await self.shell.saved(tr("PSD exported", "PSD 已导出", "PSD を書き出しました"), path,
+                                   tr("Edit it, send it back here, then write it back.", "修改后在此上传替换，再点击回写。",
+                                      "編集したらここで送り返し、書き戻してください。"))
+        elif path is not None:
             self.shell.notify("success", tr("PSD exported", "PSD 已导出", "PSD を書き出しました"),
                               tr("Edit and save it, then write it back.", "编辑并保存后，点击回写。", "編集・保存してから書き戻してください。"),
                               tr("Edit", "编辑", "編集"), lambda: self.shell.page.run_task(self.edit_psd, path))
@@ -125,6 +133,12 @@ class LookEditing:
             await self.look.edit_psd(path)
         except OSError as exc:
             self.editing.failed(tr("Could not open the PSD", "无法打开 PSD", "PSD を開けません"), exc)
+
+    async def replace_psd(self, path: Path) -> None:
+        """Take the edited PSD back where the page is on another computer."""
+        paths = await pickers.pick_files(tr("Send the edited PSD", "上传编辑后的 PSD", "編集した PSD を送る"), ["psd"], multiple=False)
+        if paths and await self._try(tr("This is not a PSD", "无法读取 PSD", "PSD を読み取れません"), self.look.replace_psd(path, Path(paths[0]))):
+            self.shell.notify("success", tr("PSD replaced", "PSD 已更新", "PSD を更新しました"), path.name)
 
     def write_back(self, first: Path | None = None) -> None:
         show_write_back(self.shell, self.look.psds(), first,

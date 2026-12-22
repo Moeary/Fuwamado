@@ -11,13 +11,13 @@ from pathlib import Path
 import flet as ft
 
 from ...config import app_config
+from ...core.results import results_dir
 from ...i18n import tr
 from ...studio import tool_install, toolchain
 from ...studio.assetstudio_cli import AssetStudioCLI
 from ...studio.extract.batch import run_extraction_batch
 from ...studio.extract.models import ExtractItemResult, ExtractMode, ExtractSourceType
 from ...studio.extract.planner import ExtractTaskPlan, analyze_sources
-from ...studio.settings_manager import SettingsManager
 from ...studio.spine_converter import SpineConversionOptions
 from ...studio.steam_integration import SteamIntegration
 from ..services.notify import notice
@@ -89,7 +89,7 @@ class ExtractStore:
         self.shell = shell
         self.state = ExtractState(
             textures_only=app_config.get("textures_only"), convert=app_config.get("convert_after_extract"),
-            output=SettingsManager().get_output_dir("extracted"))
+            output=results_dir("extracted"))
         self._configs: tuple[Path, ...] = ()
         self._stop = False
         self._lines: list[tuple[str, str]] = []
@@ -164,9 +164,12 @@ class ExtractStore:
     def wanted(self) -> tuple[Task, ...]:
         return tuple(t for t in self.state.tasks if t.enabled and t.plan.runnable)
 
+    def has_unity(self) -> bool:
+        return any(t.plan.source_type == ExtractSourceType.UNITY for t in self.wanted())
+
     def needs_tools(self) -> bool:
         """Unity files wait for a program that is not here."""
-        return any(t.plan.source_type == ExtractSourceType.UNITY for t in self.wanted()) and bool(tool_install.missing())
+        return self.has_unity() and bool(tool_install.missing())
 
     async def start(self) -> None:
         tasks = self.wanted()

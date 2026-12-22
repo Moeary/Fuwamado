@@ -37,3 +37,25 @@ cli = { cmd = "python -m app.studio.cli", description = "命令行解包 LPK / W
 test = { cmd = "python scripts/tools/run_tests.py", description = "并行运行测试；可加名称片段筛选" }
 check = { cmd = "ruff check main.py app scripts", description = "静态检查" }
 build = { cmd = "python scripts/tools/build.py", description = "打包当前系统的桌面版到 dist/" }
+
+# The browser editions, see app/server and scripts/tools/wasm.py
+[feature.web.pypi-dependencies]
+flet-web = "==1.1.4"
+playwright = ">=1.55" # the browser checks; they use an installed Chrome, Edge or Chromium
+
+[feature.web.tasks]
+serve = { cmd = "python -m app.server", depends-on = ["web-fonts"], description = "服务端版：在本机启动，用浏览器访问（--help 查看参数）" }
+web-fonts = { cmd = "python scripts/tools/web_fonts.py", description = "下载浏览器界面用的中日韩字体（已有则跳过）" }
+build-wasm = { cmd = "python scripts/tools/wasm.py", description = "浏览器版：生成静态网站到 dist/web" }
+native-wasm = { cmd = "python scripts/tools/wasm_native.py", description = "把 Spine 运行时和版本转换器编译成 WebAssembly" }
+
+[feature.wasm.dependencies]
+emscripten = "4.0.9.*" # what Pyodide 0.29 (Python 3.13) was built with: the side modules must match
+
+[feature.binaryen.dependencies]
+binaryen = ">=121,<125" # conda-forge's emscripten asks for 117, which does not know the options it passes
+
+[environments]
+web = ["web"]
+wasm = { features = ["wasm"], no-default-feature = true }
+binaryen = { features = ["binaryen"], no-default-feature = true }

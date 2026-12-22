@@ -172,6 +172,16 @@ class Live2DEditorTest(PageCase):
         look.remove(look.skins()[1]["id"])
         self.assertEqual(len(look.skins()), 2)
 
+    async def test_changes_outlive_a_lost_tab(self):
+        store = self.store
+        self.doc.select_parameter("ParamAngleX")
+        store.set_frames([{"time": 0.0, "value": 7.0}])
+        identity = store._identity
+        await store.abandon()
+        self.assertIsNone(store.doc)
+        self.assertEqual(len(await store.recovery_points()), 1)
+        store.recovery.dismiss(identity)
+
     async def test_save_and_recover(self):
         import tempfile
 

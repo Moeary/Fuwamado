@@ -17,6 +17,7 @@ from pathlib import Path
 
 import flet_anim as anim
 
+from .. import edition
 from ..studio import toolchain
 from ..studio.extract.batch import run_extraction_batch
 from ..studio.extract.detector import is_unity_bundle, scan_package_folder
@@ -114,6 +115,8 @@ def unpack(archive: Path, target: Path) -> None:
                 package.extract(info, target)  # removes ".." and drive names
     else:
         tool = toolchain.find_archive_extractor()
+        if tool is None and edition.in_browser():
+            raise SourceError("The browser edition can only unpack ZIP archives.")
         if tool is None:
             raise SourceError("7-Zip is needed for this archive. Install it or choose its file in the settings.")
         done = subprocess.run(_command(tool, archive, target), capture_output=True, text=True, encoding="utf-8",

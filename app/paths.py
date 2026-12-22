@@ -1,6 +1,6 @@
 """Where the app reads its own files and writes the user's.
 
-``FUWAMADO_DATA_DIR`` overrides the data folder (tests, screenshots, smoke runs).
+``FUWAMADO_DATA_DIR`` overrides the data folder (tests, screenshots, smoke runs, the server edition).
 """
 from __future__ import annotations
 
@@ -23,9 +23,19 @@ def app_data_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / APP_NAME
 
 
+def temp_dir() -> Path:
+    """Emptied when the app starts. In the browser edition it is not written to the browser's storage."""
+    return Path(os.environ.get("FUWAMADO_TEMP_DIR") or app_data_dir() / "temp")
+
+
+def received_dir() -> Path:
+    """Model folders the user sent to a server or browser edition; they stay until removed from the library."""
+    return app_data_dir() / "models"
+
+
 def is_packaged() -> bool:
-    """True inside an app made by ``flet build`` (its runtime sets ``FLET_PLATFORM``)."""
-    return bool(os.environ.get("FLET_PLATFORM"))
+    """True inside an app made by ``flet build`` (its runtime sets ``FLET_PLATFORM``) and in the browser edition."""
+    return bool(os.environ.get("FLET_PLATFORM")) or sys.platform == "emscripten"
 
 
 def bundled_spine_home() -> Path:

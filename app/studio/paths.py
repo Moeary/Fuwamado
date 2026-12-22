@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from ..paths import APP_NAME, ROOT, app_data_dir, is_packaged
+from ..paths import APP_NAME, ROOT, app_data_dir, is_packaged, temp_dir
 
 __all__ = ["is_packaged"]
 
@@ -18,7 +18,7 @@ BUNDLE_ROOT = ROOT
 PROJECT_ROOT = app_data_dir()
 ASSETS_DIR = ROOT / "app" / "studio" / "assets"
 RUNTIME_DIR = PROJECT_ROOT
-RUNTIME_TEMP_DIR = PROJECT_ROOT / "temp"
+RUNTIME_TEMP_DIR = temp_dir()
 RUNTIME_LOG_DIR = PROJECT_ROOT / "logs"
 RUNTIME_SETTINGS_FILE = PROJECT_ROOT / "studio.json"
 RUNTIME_OUTPUT_DIR = (PROJECT_ROOT / "output" if os.environ.get("FUWAMADO_DATA_DIR")

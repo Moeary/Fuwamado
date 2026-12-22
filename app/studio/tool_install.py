@@ -9,7 +9,6 @@ import hashlib
 import os
 import platform
 import shutil
-import ssl
 import sys
 import tarfile
 import tempfile
@@ -77,7 +76,9 @@ def missing() -> tuple[tuple[str, Download], ...]:
     return tuple(needed)
 
 
-def _context() -> ssl.SSLContext:
+def _context():
+    import ssl  # here: Python in the browser has none, and nothing to download
+
     try:  # the Python inside a packaged app does not know the system's certificates
         import certifi
 

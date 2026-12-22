@@ -5,6 +5,7 @@ import asyncio
 
 import flet_anim as anim
 
+from ... import edition
 from ...config import app_config
 from ...core.models import SPINE
 from ...core.runtimes import LICENSE_REQUIRED
@@ -22,6 +23,14 @@ def runtime_message(kind: str, family: str | None, check: anim.BackendCheck) -> 
         return tr(f"This model needs the Spine {family} runtime, which is not installed.",
                   f"此模型需要 Spine {family} 运行时，当前没有安装。",
                   f"このモデルには Spine {family} ランタイムが必要ですが、インストールされていません。")
+    if edition.in_browser():
+        return tr("The browser edition cannot play Live2D models. Use the desktop app or the server edition.",
+                  "浏览器版无法播放 Live2D 模型，请使用桌面版或服务端版。",
+                  "ブラウザー版では Live2D モデルを再生できません。デスクトップ版またはサーバー版をお使いください。")
+    if edition.remote():
+        return tr("Live2D is not set up on the server. Its owner can do that there: pixi run native-live2d",
+                  "服务器尚未启用 Live2D，需由服务器的主人在服务器上执行 pixi run native-live2d。",
+                  "サーバーで Live2D が有効になっていません。管理者がサーバー上で pixi run native-live2d を実行してください。")
     if check.code == LICENSE_REQUIRED:
         return tr("Live2D is off until you have read and accepted its license agreements.",
                   "Live2D 需要你本人阅读并接受许可协议后才能启用。",
@@ -57,7 +66,8 @@ class StageStore:
         """The player's size: a player cannot change it later."""
         width, height = self._stage_size or (900, 700)
         width, height = max(64, round(width)), max(64, round(height))
-        return {"width": width, "height": height,
+        packed = {"web_format": "webp"} if edition.current() == edition.SERVER else {}
+        return {"width": width, "height": height, **packed,
                 "pixel_ratio": min(app_config.get("render_scale"), MAX_SIDE / max(width, height))}
 
     def stage_resized(self, width: float, height: float) -> None:

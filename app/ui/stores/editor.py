@@ -186,8 +186,8 @@ class EditorStore(Jobs, StageStore):
         else:
             self.refused(str(event.data))
 
-    async def _release(self) -> None:
-        """Let go of the open model. Unsaved changes were asked about before."""
+    async def _release(self, *, dismiss: bool = True) -> None:
+        """Let go of the open model. Unsaved changes were asked about before, or stay as recovery points."""
         self.pause()
         self._cancel = True
         doc, source, player = self.doc, self._source, self.player
@@ -196,9 +196,10 @@ class EditorStore(Jobs, StageStore):
         if player is not None:
             self.state.player += 1  # the page takes the player out, which ends its renderer
         if doc is not None:
-            await asyncio.to_thread(self.recovery.dismiss, self._identity)
-            if self._restored:
-                await asyncio.to_thread(self.recovery.dismiss, self._restored)
+            if dismiss:
+                await asyncio.to_thread(self.recovery.dismiss, self._identity)
+                if self._restored:
+                    await asyncio.to_thread(self.recovery.dismiss, self._restored)
             await asyncio.to_thread(doc.close)
         if source is not None:
             await asyncio.to_thread(source.dispose)
@@ -206,6 +207,19 @@ class EditorStore(Jobs, StageStore):
     async def close_model(self) -> None:
         self._generation += 1
         await self._release()
+
+    async def abandon(self) -> None:
+        """The page is gone: keep unsaved changes as a recovery point."""
+        self._generation += 1
+        if self._ticker is not None:
+            self._ticker.cancel()
+        unsaved = self.doc is not None and self.state.dirty
+        if unsaved:
+            try:
+                await self._save_recovery(force=True)
+            except Exception:
+                _log.exception("Could not write the last recovery point")
+        await self._release(dismiss=not unsaved)
 
     async def close(self) -> anim.Spine | anim.Live2D | None:
         """With the window; the caller ends the returned player."""

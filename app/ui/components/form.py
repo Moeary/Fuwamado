@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from ... import edition
 from ...i18n import tr
 from ..icons import AppIcon
 from ..theme import palette_for, text_style
@@ -97,14 +98,23 @@ def number_input(shell, label: str, value: float | None, on_commit, *, width: fl
     return field
 
 
+def reveal_look(tip: str = "") -> dict:
+    """Icon and tooltip of a button for ``shell.reveal``, which downloads where the disk is not the user's."""
+    if edition.remote():
+        return {"icon": AppIcon.DOWNLOAD, "tooltip": tr("Download", "下载", "ダウンロード")}
+    return {"icon": AppIcon.REVEAL, "tooltip": tip or tr("Open the folder", "打开文件夹", "フォルダーを開く")}
+
+
 def path_input(shell, value: str, on_commit, on_pick, *, hint: str = "", disabled: bool = False, on_reveal=None, icon=None, tooltip: str = "") -> ft.Control:
-    """A path to type or choose."""
+    """A path to type or choose; where results are downloaded there is nothing to choose."""
+    if edition.remote():
+        return note(shell, tr("Results are offered as downloads.", "结果以下载方式提供。", "結果はダウンロードで受け取れます。"))
     field = text_input(shell, "", value, on_commit, expand=True, key=f"path:{value}", disabled=disabled)
     field.hint_text = hint or None
     parts: list[ft.Control] = [field, ft.IconButton(icon=icon or AppIcon.FOLDER, disabled=disabled, tooltip=tooltip or tr("Choose", "选择", "選択"),
                                                     on_click=lambda _e: on_pick())]
     if on_reveal is not None:
-        parts.append(ft.IconButton(icon=AppIcon.REVEAL, tooltip=tr("Open the folder", "打开文件夹", "フォルダーを開く"), on_click=lambda _e: on_reveal()))
+        parts.append(ft.IconButton(**reveal_look(), on_click=lambda _e: on_reveal()))
     return ft.Row(spacing=Space.XS, controls=parts)
 
 

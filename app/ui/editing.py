@@ -65,10 +65,9 @@ class Editing:
             await self.store.open(path)
 
     async def pick(self) -> None:
-        paths = await pickers.pick_files(tr("Edit a model, project or package", "打开要编辑的模型、工程或资源包",
-                                            "編集するモデル・プロジェクト・パッケージ"), multiple=False)
-        if paths:
-            await self.open(paths[0])
+        if path := await pickers.pick_source(tr("Edit a model, project or package", "打开要编辑的模型、工程或资源包",
+                                                "編集するモデル・プロジェクト・パッケージ")):
+            await self.open(path)
 
     async def pick_folder(self) -> None:
         if folder := await pickers.pick_folder(tr("Edit a model folder", "打开要编辑的模型文件夹", "編集するモデルフォルダー")):
@@ -98,7 +97,7 @@ class Editing:
         store = self.store
         if store.doc is None or store.state.busy:
             return False
-        folder = await pickers.pick_folder(tr("Save the edited copy in", "将编辑后的副本保存到", "編集済みコピーの保存先"))
+        folder = await pickers.pick_target(tr("Save the edited copy in", "将编辑后的副本保存到", "編集済みコピーの保存先"))
         if not folder:
             return False
         try:
@@ -106,13 +105,13 @@ class Editing:
         except REFUSED as exc:
             self.failed(tr("Could not save", "保存失败", "保存できませんでした"), exc)
             return False
-        self.shell.notify("success", tr("Saved a copy", "已保存副本", "コピーを保存しました"), str(target))
+        await self.shell.saved(tr("Saved a copy", "已保存副本", "コピーを保存しました"), target)
         return True
 
     async def export_model(self) -> None:
         """The model alone, without the editor's data."""
         store = self.store
-        folder = await pickers.pick_folder(tr("Export the model to", "将模型导出到", "モデルの書き出し先"))
+        folder = await pickers.pick_target(tr("Export the model to", "将模型导出到", "モデルの書き出し先"))
         if not folder:
             return
         target = free_path(Path(folder), safe_name(store.state.name))
@@ -122,7 +121,7 @@ class Editing:
         except REFUSED as exc:
             self.failed(tr("Export failed", "导出失败", "書き出しに失敗しました"), exc)
             return
-        self.shell.notify("success", tr("Model exported", "模型已导出", "モデルを書き出しました"), str(target))
+        await self.shell.saved(tr("Model exported", "模型已导出", "モデルを書き出しました"), target)
 
     def export_animation(self) -> None:
         store = self.store

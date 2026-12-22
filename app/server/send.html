@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>Fuwamado</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", "Hiragino Sans", sans-serif; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+  main { width: min(30rem, 100vw - 3rem); text-align: center; }
+  #drop { border: 2px dashed color-mix(in srgb, currentColor 35%, transparent); border-radius: 16px; padding: 3rem 1.5rem; }
+  #drop.over { border-style: solid; }
+  button { font: inherit; padding: .6rem 1.4rem; border-radius: 999px; border: 0; background: #37618e; color: #fff; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #a0cafd; outline-offset: 2px; }
+  progress { width: 100%; }
+  small { opacity: .75; }
+</style>
+</head>
+<body>
+<main>
+  <div id="drop"><p id="text"></p><button id="choose" type="button"></button></div>
+  <p id="status" role="status"></p>
+  <progress id="bar" value="0" hidden></progress>
+  <input id="input" type="file" webkitdirectory multiple hidden>
+</main>
+<script>
+// Sends one folder to the app: to the server that gave this page ("/send"), or through a BroadcastChannel to
+// the Python worker in the app's tab. The ticket after "#" says which question this answers.
+const WORDS = {
+  zh: ["将文件夹拖到这里，或", "选择文件夹", "正在发送", "已发送，可以关闭此页", "发送失败：", "此页已失效，请回到 Fuwamado 重新选择", "文件夹是空的"],
+  ja: ["フォルダーをここにドロップするか", "フォルダーを選択", "送信中", "送信しました。このページを閉じてください", "送信できませんでした：", "このページは無効です。Fuwamado に戻ってやり直してください", "フォルダーが空です"],
+  en: ["Drop a folder here, or", "Choose a folder", "Sending", "Sent. You can close this page", "Could not send: ", "This page is no longer valid. Go back to Fuwamado and choose again", "The folder is empty"],
+};
+const [DROP, CHOOSE, SENDING, SENT, FAILED, GONE, EMPTY] = WORDS[navigator.language.slice(0, 2)] || WORDS.en;
+const ticket = location.hash.slice(1);
+const server = location.pathname.endsWith("/send");
+const element = (id) => document.getElementById(id);
+const [drop, input, bar, state] = ["drop", "input", "bar", "status"].map(element);
+element("text").textContent = DROP;
+element("choose").textContent = CHOOSE;
+element("choose").onclick = () => input.click();
+let busy = false;
+
+function hidden(path) { return path.split("/").some((part) => part.startsWith(".")); }
+
+async function overHttp(files) {
+  const total = files.reduce((sum, f) => sum + f.file.size, 0) || 1;
+  let done = 0, next = 0;
+  async function worker() {
+    while (next < files.length) {
+      const { path, file } = files[next++];
+      const answer = await fetch(`${location.pathname}/${ticket}/${path.split("/").map(encodeURIComponent).join("/")}`, { method: "PUT", body: file });
+      if (!answer.ok) throw new Error([403, 404].includes(answer.status) ? GONE : `${path} (${answer.status})`);
+      done += file.size;
+      bar.value = done / total;
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker));
+  const answer = await fetch(`${location.pathname}/${ticket}`, { method: "POST" });
+  if (!answer.ok) throw new Error(GONE);
+}
+
+function overChannel(files) {
+  return new Promise((resolve, reject) => {
+    const channel = new BroadcastChannel("fuwamado-files");
+    let timer = setTimeout(() => reject(new Error(GONE)), 5000);
+    channel.onmessage = ({ data }) => {
+      if (data.ticket !== ticket || data.files) return;
+      clearTimeout(timer);  // the app is there
+      if (data.error) reject(new Error(data.error));
+      else if (data.done) resolve();
+      else if (data.part !== undefined) bar.value = data.part;
+    };
+    channel.postMessage({ ticket, files });
+  });
+}
+
+async function send(files) {
+  files = files.filter((f) => !hidden(f.path));
+  if (busy) return;
+  if (!files.length) { state.textContent = EMPTY; return; }
+  busy = true;
+  drop.hidden = true;
+  bar.hidden = false;
+  state.textContent = `${SENDING} (${files.length})`;
+  try {
+    await (server ? overHttp : overChannel)(files);
+    bar.value = 1;
+    state.textContent = SENT;
+    window.close();
+  } catch (error) {
+    state.textContent = FAILED + error.message;
+    bar.hidden = true;
+    drop.hidden = false;
+    busy = false;
+  }
+}
+
+input.onchange = () => send([...input.files].map((file) => ({ path: file.webkitRelativePath || file.name, file })));
+
+async function walk(entry, path, found) {
+  if (entry.isFile) {
+    found.push({ path: path + entry.name, file: await new Promise((yes, no) => entry.file(yes, no)) });
+    return;
+  }
+  const reader = entry.createReader();
+  for (;;) {
+    const entries = await new Promise((yes, no) => reader.readEntries(yes, no));  // 100 at a time
+    if (!entries.length) return;
+    for (const inner of entries) await walk(inner, `${path}${entry.name}/`, found);
+  }
+}
+addEventListener("dragover", (event) => { event.preventDefault(); drop.classList.add("over"); });
+addEventListener("dragleave", () => drop.classList.remove("over"));
+addEventListener("drop", async (event) => {
+  event.preventDefault();
+  drop.classList.remove("over");
+  const entries = [...event.dataTransfer.items].map((item) => item.webkitGetAsEntry()).filter(Boolean);
+  const found = [];
+  for (const entry of entries) await walk(entry, "", found);
+  send(found);
+});
+</script>
+</body>
+</html>

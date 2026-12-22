@@ -9,6 +9,7 @@ from PIL import Image
 
 from ...i18n import tr
 from ..icons import AppIcon
+from ..services import pictures
 from ..services.dialogs import component_content
 from ..stores.app_state import use_shell
 from ..theme import palette_for, text_style
@@ -31,7 +32,7 @@ def size_of(path: Path) -> tuple[int, int]:
 
 def thumbnail(shell, path: Path, side: float = THUMB) -> ft.Control:
     return ft.Container(width=side, height=side, bgcolor=palette_for(shell.page).lowest, border_radius=Radius.CONTROL, clip_behavior=ft.ClipBehavior.HARD_EDGE,
-                        tooltip=str(path), content=ft.Image(src=str(path), fit=ft.BoxFit.CONTAIN, cache_width=int(side * 2),
+                        tooltip=str(path), content=ft.Image(src=pictures.source(path), fit=ft.BoxFit.CONTAIN, cache_width=int(side * 2),
                                                             error_content=ft.Icon(AppIcon.NO_PICTURE)))
 
 

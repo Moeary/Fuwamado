@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from ... import edition
 from ...core.models import LIVE2D, SPINE
 from ...i18n import tr
 from ...presentation import library_view
@@ -62,6 +63,12 @@ def LibraryPage():
     if not state.folders:
         return page_frame(shell, title, message(
             shell, AppIcon.MODEL, tr("No models yet", "还没有模型", "モデルがありません"),
+            tr("Add a folder with Spine models, or open a single one. Files are copied to this browser's storage.",
+               "添加存放 Spine 模型的文件夹，或直接打开单个模型。文件会复制到本浏览器的存储中。",
+               "Spine のモデルがあるフォルダーを追加するか、モデルを開いてください。ファイルはこのブラウザーに保存されます。") if edition.in_browser() else
+            tr("Add a folder with Live2D or Spine models, or open a single one. Your files are uploaded, or read from the server's shared folders.",
+               "添加存放 Live2D 或 Spine 模型的文件夹，或直接打开单个模型。文件会上传到服务器，也可使用服务器上的共享文件夹。",
+               "Live2D や Spine のモデルがあるフォルダーを追加するか、モデルを開いてください。ファイルはアップロードされます。") if edition.remote() else
             tr("Add a folder with Live2D or Spine models, or open a single file. Files stay where they are.",
                "添加存放 Live2D 或 Spine 模型的文件夹，或直接打开单个文件。文件会留在原处。",
                "Live2D や Spine のモデルがあるフォルダーを追加するか、ファイルを開いてください。ファイルは移動しません。"),

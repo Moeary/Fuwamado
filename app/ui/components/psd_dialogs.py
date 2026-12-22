@@ -9,7 +9,7 @@ import flet as ft
 from ...i18n import tr
 from ...studio.psd_tasks import COMPONENTS, MESH, PsdFile, shared_ids
 from ..icons import AppIcon
-from ..services import pickers
+from ..services import pickers, pictures
 from ..services.dialogs import component_content
 from ..stores.app_state import use_shell
 from ..stores.appearance import PsdExport
@@ -165,7 +165,7 @@ def _Comparison(report: dict):
     palette = palette_for(shell.page)
 
     def picture(name: str) -> ft.Control:
-        return ft.Image(src=view[name], fit=ft.BoxFit.CONTAIN, left=0, top=0, right=0, bottom=0, gapless_playback=True)
+        return ft.Image(src=pictures.source(view[name]), fit=ft.BoxFit.CONTAIN, left=0, top=0, right=0, bottom=0, gapless_playback=True)
 
     def pane(label: str, layers: list[ft.Control], **more) -> ft.Control:
         return ft.Column(expand=True, spacing=Space.XS, controls=[
@@ -183,7 +183,7 @@ def _Comparison(report: dict):
         body = [pane(f"{before} | {after}", [picture("after"), ft.Container(
             left=0, top=0, bottom=0, width=max(1.0, width * cut), clip_behavior=ft.ClipBehavior.HARD_EDGE, **backdrop(shell, "checker"),
             border=ft.Border.only(right=ft.BorderSide(2, palette.primary)),
-            content=ft.Stack(controls=[ft.Image(src=view["before"], fit=ft.BoxFit.CONTAIN, left=0, top=0, width=width, height=size[1])]))],
+            content=ft.Stack(controls=[ft.Image(src=pictures.source(view["before"]), fit=ft.BoxFit.CONTAIN, left=0, top=0, width=width, height=size[1])]))],
             on_size_change=lambda e: set_size((e.width, e.height)))]
     names = {i: tr("Pose", "人物姿态", "ポーズ") if v["label"] == "pose" else v["label"] for i, v in enumerate(views)}
     changed = view["changed_pixels"]

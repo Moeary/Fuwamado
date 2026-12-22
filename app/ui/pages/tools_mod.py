@@ -6,7 +6,7 @@ import flet as ft
 from ...i18n import tr
 from ...studio.live2d_editor_session import Live2DEditorSession
 from ..components.columns import two_columns
-from ..components.form import badge, card, job_bar, note, text_input
+from ..components.form import badge, card, job_bar, note, reveal_look, text_input
 from ..components.page_frame import message
 from ..components.tool_dialogs import TriggerPicker, thumbnail
 from ..icons import AppIcon
@@ -61,7 +61,7 @@ def _projects(shell) -> ft.Control:
                ft.OutlinedButton(tr("Open…", "打开…", "開く…"), icon=AppIcon.OPEN_FILE, disabled=busy, on_click=lambda _e: run(tooling.open_mod))]
     if project is not None:
         buttons.append(ft.PopupMenuButton(icon=AppIcon.MORE, disabled=busy, items=[
-            ft.PopupMenuItem(content=tr("Open the folder", "打开工程文件夹", "フォルダーを開く"), on_click=lambda _e: run(shell.reveal, project.project_dir)),
+            ft.PopupMenuItem(content=reveal_look(tr("Open the folder", "打开工程文件夹", "フォルダーを開く"))["tooltip"], on_click=lambda _e: run(shell.reveal, project.project_dir)),
             ft.PopupMenuItem(content=tr("Rename…", "重命名…", "名前を変更…"), on_click=lambda _e: run(tooling.rename_mod)),
             ft.PopupMenuItem(content=tr("Close", "关闭工程", "閉じる"), on_click=lambda _e: store.close()),
             ft.PopupMenuItem(content=tr("Delete the files…", "删除工程文件…", "ファイルを削除…"), on_click=lambda _e: run(tooling.delete_mod))]))

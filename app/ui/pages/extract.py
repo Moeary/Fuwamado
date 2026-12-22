@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import flet as ft
 
+from ... import edition
 from ...config import app_config
 from ...i18n import tr
 from ...studio import tool_install
 from ...studio.extract.models import ExtractSourceType
 from ...studio.extract.planner import ExtractTaskPlan
-from ..components.form import badge, card, choice, note
+from ..components.form import badge, card, choice, note, path_input, reveal_look
 from ..components.page_frame import message, page_frame
 from ..icons import AppIcon
 from ..stores import extract as store_module
@@ -67,8 +68,7 @@ def _task_row(shell, task: store_module.Task) -> ft.Control:
         controls += [
             ft.IconButton(icon=AppIcon.MODEL, tooltip=tr("Show in the library", "加入资源库查看", "ライブラリで表示"),
                           on_click=lambda _e: run(store.show_in_library, task.output)),
-            ft.IconButton(icon=AppIcon.REVEAL, tooltip=tr("Open the folder", "打开文件夹", "フォルダーを開く"),
-                          on_click=lambda _e: run(shell.reveal, task.output))]
+            ft.IconButton(**reveal_look(), on_click=lambda _e: run(shell.reveal, task.output))]
     controls.append(ft.IconButton(icon=AppIcon.REMOVE, disabled=locked, tooltip=tr("Remove", "移除", "削除"),
                                   on_click=lambda _e: store.remove(plan.path)))
     return ft.Row(key=str(plan.path), spacing=Space.SM, controls=controls)
@@ -108,6 +108,10 @@ def _queue(shell) -> ft.Control:
 
 def _tools_banner(shell) -> ft.Control | None:
     store = shell.extract
+    if edition.in_browser():
+        return card(shell, [ft.Row(spacing=Space.MD, controls=[ft.Icon(AppIcon.INFO, size=Size.ICON_LG), ft.Text(
+            tr("Unity files can only be extracted in the desktop app or the server edition.", "Unity 文件只能在桌面版或服务端版中解包。",
+               "Unity ファイルの展開はデスクトップ版またはサーバー版でのみ行えます。"), expand=True, style=text_style(TYPE.body))])]) if store.has_unity() else None
     part = store.state.installing
     if part is None and not store.needs_tools():
         return None
@@ -134,7 +138,7 @@ def _options(shell) -> ft.Control:
                           icon=AppIcon.STOP, disabled=state.stopping, on_click=lambda _e: store.stop())
     return card(shell, [
         ft.Text(tr("Save results in", "输出到", "出力先"), style=text_style(TYPE.label)),
-        ft.Row(spacing=Space.XS, controls=[
+        path_input(shell, "", None, None) if edition.remote() else ft.Row(spacing=Space.XS, controls=[
             ft.TextField(value=state.output, expand=True, dense=True, disabled=running,
                          on_change=lambda e: store.set_output(e.control.value or "")),
             ft.IconButton(icon=AppIcon.FOLDER, disabled=running, tooltip=tr("Choose", "选择", "選択"),
@@ -240,5 +244,7 @@ def ExtractPage():
                      shell.extract.set_source)
     body = _files(shell) if state.source == FILES else _workshop(shell)
     actions = _add_buttons(shell) if state.source == FILES and state.tasks else []
+    if edition.remote():  # Steam is on the user's computer
+        sources, body = ft.Container(), _files(shell)
     return page_frame(shell, tr("Extract", "解包", "展開"), ft.Container(
         expand=True, padding=ft.Padding.only(bottom=Space.LG), content=body), actions=[sources, *actions])

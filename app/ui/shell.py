@@ -13,18 +13,21 @@ from pathlib import Path
 import flet as ft
 import flet_anim as anim
 
+from .. import edition
 from ..config import app_config
 from ..core import runtimes
 from ..core.animation_render import safe_name
+from ..core.results import results_dir
 from ..i18n import current_language, tr
 from ..studio.animation_export import SUFFIXES
 from ..studio.settings_manager import SettingsManager
 from . import routes
 from .editing import Editing
 from .layout import LayoutState
-from .services import desktop, pickers
+from .services import desktop, pickers, transfer
+from .services.dialogs import confirm
 from .services.notify import notice
-from .stores.app_state import AppState
+from .stores.app_state import AppState, forget_shell
 from .stores.editor import EditorStore
 from .stores.extract import ExtractStore
 from .stores.jobs import REFUSED
@@ -83,6 +86,19 @@ class Shell:
         self.page.views[0].controls = []
         await anim.close_desktop(self.page, player)
 
+    async def release(self) -> None:
+        """The browser tab is gone, without an answer about unsaved changes: they become a recovery point."""
+        try:
+            await self.editor.abandon()
+            await self.tools.close()
+            self.extract.stop()
+            await self.viewer.close()
+            await self.library.close()
+        except Exception:
+            _log.exception("Ending a session failed")
+        finally:
+            forget_shell(self)
+
     # ── navigation ───────────────────────────────────────────────────────────
 
     def select(self, destination: str) -> None:
@@ -93,10 +109,9 @@ class Shell:
         await self.viewer.open_source(path)
 
     async def pick_model(self) -> None:
-        paths = await pickers.pick_files(tr("Open a model, picture, package or archive", "打开模型、图片、资源包或压缩包",
-                                            "モデル・画像・パッケージ・アーカイブを開く"), multiple=False)
-        if paths:
-            await self.open_model(paths[0])
+        if path := await pickers.pick_source(tr("Open a model, picture, package or archive", "打开模型、图片、资源包或压缩包",
+                                                "モデル・画像・パッケージ・アーカイブを開く")):
+            await self.open_model(path)
 
     async def open_folder(self) -> None:
         if folder := await pickers.pick_folder(tr("Open a folder", "打开文件夹", "フォルダーを開く")):
@@ -104,7 +119,7 @@ class Shell:
 
     async def save_source(self) -> None:
         """Keep what an opened package holds."""
-        folder = await pickers.pick_folder(tr("Save the contents in", "将内容保存到", "内容の保存先"))
+        folder = await pickers.pick_target(tr("Save the contents in", "将内容保存到", "内容の保存先"))
         if not folder:
             return
         try:
@@ -112,7 +127,7 @@ class Shell:
         except OSError as exc:
             self.notify("error", tr("Could not save the files", "保存失败", "保存できませんでした"), str(exc))
             return
-        self.notify("success", tr("Files saved", "已保存", "保存しました"), str(target))
+        await self.saved(tr("Files saved", "已保存", "保存しました"), target)
 
     async def export_animation(self, options, keep_view: bool) -> None:
         viewer = self.viewer
@@ -126,7 +141,7 @@ class Shell:
         if suffix:
             target = await pickers.pick_save(title, name + suffix, app_config.get("export_dir"))
         else:  # a folder of pictures
-            folder = await pickers.pick_folder(title)
+            folder = await pickers.pick_target(title)
             target = str(Path(folder) / f"{name}_frames") if folder else ""
         if not target:
             return
@@ -137,13 +152,26 @@ class Shell:
             self.notify("error", tr("Export failed", "导出失败", "書き出しに失敗しました"), str(exc))
             return
         if written is not None:
+            self._remember_folder(written)
+            await self.saved(tr("Animation exported", "动画已导出", "アニメーションを書き出しました"), written)
+
+    def _remember_folder(self, written: Path) -> None:
+        if not edition.remote():
             app_config.set("export_dir", str(written.parent))
-            self.notify("success", tr("Animation exported", "动画已导出", "アニメーションを書き出しました"), str(written))
 
     async def pick_folder(self) -> None:
-        folder = await pickers.pick_folder(tr("Add a model folder", "添加模型文件夹", "モデルフォルダーを追加"))
+        folder = await pickers.pick_folder(tr("Add a model folder", "添加模型文件夹", "モデルフォルダーを追加"), keep=True)
         if folder:
             await self.library.add_folder(folder)
+
+    async def remove_folder(self, folder: str) -> None:
+        store = self.library
+        if store.received(folder) and not await confirm(
+                self.page, tr("Delete these models?", "删除这些模型？", "これらのモデルを削除しますか？"), Path(folder).name,
+                informative=tr("Your own copy is not touched.", "你自己电脑里的原文件不受影响。", "お手元のファイルには影響しません。"),
+                confirm_label=tr("Delete", "删除", "削除"), danger=True):
+            return
+        await store.remove_folder(folder)
 
     async def pick_packages(self) -> None:
         await self.extract.add(await pickers.pick_files(
@@ -171,11 +199,28 @@ class Shell:
             await self.extract.scan_workshop(folder)
 
     async def reveal(self, path: str | Path) -> None:
-        """Show a file or folder in the system's file manager."""
+        """Show a file or folder in the system's file manager; download it where that is another computer's."""
         try:
-            await asyncio.to_thread(desktop.reveal, Path(path))
+            if edition.remote():
+                await transfer.deliver(Path(path))
+            else:
+                await asyncio.to_thread(desktop.reveal, Path(path))
         except OSError as exc:
-            self.notify("error", tr("Could not open the folder", "无法打开文件夹", "フォルダーを開けません"), str(exc))
+            self.notify("error", tr("Could not download it", "下载失败", "ダウンロードできません") if edition.remote() else
+                        tr("Could not open the folder", "无法打开文件夹", "フォルダーを開けません"), str(exc))
+
+    async def saved(self, title: str, path: Path, detail: str = "") -> None:
+        """A result is written: say where it is, or hand it over where the disk is not the user's."""
+        if edition.remote():
+            try:
+                await transfer.deliver(path)
+            except OSError as exc:
+                self.failed(tr("Could not download it", "下载失败", "ダウンロードできません"), exc)
+                return
+            where = tr(f"Downloading {path.name}", f"正在下载 {path.name}", f"{path.name} をダウンロード中")
+        else:
+            where = str(path)
+        self.notify("success", title, f"{where}\n{detail}" if detail else where)
 
     async def save_picture(self) -> None:
         if self.viewer.state.phase != READY:
@@ -191,11 +236,11 @@ class Shell:
             _log.exception("Could not save %s", path)
             self.notify("error", tr("Could not save the picture", "截图保存失败", "画像を保存できませんでした"), str(exc))
             return
-        app_config.set("export_dir", str(path.parent))
-        self.notify("success", tr("Picture saved", "截图已保存", "画像を保存しました"), str(path))
+        self._remember_folder(path)
+        await self.saved(tr("Picture saved", "截图已保存", "画像を保存しました"), path)
 
-    def notify(self, kind: str, title: str, content: str = "", action: str = "", on_action=None) -> None:
-        notice(self.page, kind, title, content, action, on_action, duration_ms=10000 if on_action else 4000)
+    def notify(self, kind: str, title: str, content: str = "", action: str = "", on_action=None, *, long: bool = False) -> None:
+        notice(self.page, kind, title, content, action, on_action, duration_ms=10000 if on_action or long else 4000)
 
     def failed(self, title: str, exc: Exception) -> None:
         _log.warning("%s: %s", title, exc, exc_info=not isinstance(exc, REFUSED))
@@ -276,7 +321,7 @@ class Shell:
         """Where results go unless a page says otherwise."""
         self.set_setting("output_root", folder.strip())
         root = SettingsManager()
-        self.extract.set_output(root.get_output_dir("extracted"))
+        self.extract.set_output(results_dir("extracted"))
         self.tools.follow_output(root)
 
     def set_rendering(self, key: str, value) -> None:
@@ -294,5 +339,6 @@ class Shell:
         """The title bar follows the app's theme, not only the system's."""
         mode = resolve_mode(self.page)
         self.state.brightness = mode
-        self.page.window.brightness = ft.Brightness.DARK if mode == "dark" else ft.Brightness.LIGHT
+        if not edition.remote():
+            self.page.window.brightness = ft.Brightness.DARK if mode == "dark" else ft.Brightness.LIGHT
         self.page.update()

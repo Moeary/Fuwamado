@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import flet as ft
 
+from ... import edition
 from ...config import RENDER_FPS, RENDER_SCALES, TEXT_SCALES, app_config
+from ...core.models import LIVE2D
 from ...core.runtimes import SPINE_VERSIONS
 from ...i18n import tr
 from ...paths import app_data_dir
@@ -19,6 +22,7 @@ from ..components.shortcut_list import ShortcutList
 from ..icons import AppIcon
 from ..stores.app_state import use_shell
 from ..stores.convert import TARGETS
+from ..stores.stage import runtime_message
 from ..tokens import Size, Space
 
 LANGUAGE_NAMES = {"zh": "简体中文", "en": "English", "ja": "日本語"}
@@ -39,10 +43,10 @@ def _whole(shell, key: str, low: int, high: int) -> ft.Control:
 def _folders(shell) -> list[ft.Control]:
     store = shell.library
     run = shell.page.run_task
-    rows = [row(shell, folder, ft.IconButton(
-        icon=AppIcon.REMOVE, tooltip=tr("Remove from the library (files stay)", "移出资源库（不删除文件）",
-                                        "ライブラリから外す（ファイルは残ります）"),
-        on_click=lambda _e, f=folder: run(store.remove_folder, f))) for folder in store.state.folders]
+    rows = [row(shell, Path(folder).name if store.received(folder) else folder, ft.IconButton(
+        icon=AppIcon.REMOVE, tooltip=tr("Delete", "删除", "削除") if store.received(folder) else
+        tr("Remove from the library (files stay)", "移出资源库（不删除文件）", "ライブラリから外す（ファイルは残ります）"),
+        on_click=lambda _e, f=folder: run(shell.remove_folder, f))) for folder in store.state.folders]
     rows.append(ft.Row(controls=[ft.TextButton(tr("Add folder", "添加文件夹", "フォルダーを追加"), icon=AppIcon.ADD_FOLDER,
                                                on_click=lambda _e: run(shell.pick_folder))]))
     return rows
@@ -83,12 +87,12 @@ def _results(shell) -> list[ft.Control]:
     run = shell.page.run_task
     json_format = app_config.get("convert_format") == "json"
     return [
-        group(shell, tr("Folder for results", "输出目录", "出力フォルダー"), [
+        *([] if edition.remote() else [group(shell, tr("Folder for results", "输出目录", "出力フォルダー"), [
             path_input(shell, app_config.get("output_root"), shell.set_output_root, lambda: run(shell.pick_output_root),
                        hint=SettingsManager().get_output_root(), on_reveal=lambda: run(shell.reveal, SettingsManager().get_output_root())),
             row(shell, tr("Extracted packages, PSDs, ViewerEX projects and animations each get a folder in it.",
                           "解包结果、PSD、换装工程与动画各占其中一个子文件夹。", "展開結果・PSD・着せ替え・アニメーションはそれぞれのサブフォルダーに入ります。")),
-        ]),
+        ])]),
         group(shell, tr("Spine conversion", "Spine 转换", "Spine 変換"), [
             row(shell, tr("Convert after extracting", "解包后自动转换", "展開後に変換"), ft.Switch(
                 value=app_config.get("convert_after_extract"), on_change=lambda e: _convert_after(shell, bool(e.control.value))),
@@ -97,9 +101,9 @@ def _results(shell) -> list[ft.Control]:
                 value=app_config.get("convert_target"), dense=True, width=180, on_select=lambda e: _convert(shell, "target", e.control.value),
                 options=[ft.DropdownOption(key=v, text=v) for v in dict.fromkeys((*TARGETS, app_config.get("convert_target")))])),
             row(shell, tr("Format", "格式", "形式"), choice(app_config.get("convert_format"), {"json": "JSON", "skel": ".skel"}, lambda v: _convert(shell, "format", v))),
-            row(shell, tr("Also make a .spine project", "同时生成 .spine 工程", ".spine プロジェクトも作成"), ft.Switch(
+            *([] if edition.remote() else [row(shell, tr("Also make a .spine project", "同时生成 .spine 工程", ".spine プロジェクトも作成"), ft.Switch(
                 value=app_config.get("convert_project"), disabled=not json_format, on_change=lambda e: _convert(shell, "project", bool(e.control.value))),
-                tr("Needs the official Spine editor and JSON.", "需要官方 Spine 编辑器与 JSON 格式。", "公式の Spine エディターと JSON が必要です。")),
+                tr("Needs the official Spine editor and JSON.", "需要官方 Spine 编辑器与 JSON 格式。", "公式の Spine エディターと JSON が必要です。"))]),
         ]),
     ]
 
@@ -137,13 +141,14 @@ def _runtimes(shell) -> list[ft.Control]:
     if status is None:
         return [ft.ProgressBar()]
     ready = tr("Ready", "可用", "利用可能")
-    live2d = badge(shell, ready, "success") if status.live2d else ft.FilledButton(
+    live2d = badge(shell, ready, "success") if status.live2d else badge(
+        shell, tr("Not available", "不可用", "利用不可"), "warning") if edition.remote() else ft.FilledButton(
         tr("Set up", "启用", "有効化"), on_click=lambda _e: shell.page.run_task(shell.set_up_live2d))
     converter = toolchain.spine_converter_library() is not None
     return [
         row(shell, "Spine", ft.Row(tight=True, spacing=Space.XS,
                                     controls=[badge(shell, v, "success" if v in status.spine else "warning") for v in SPINE_VERSIONS])),
-        row(shell, "Live2D Cubism 3–5", live2d, "" if status.live2d else tr(
+        row(shell, "Live2D Cubism 3–5", live2d, "" if status.live2d else runtime_message(LIVE2D, None, None) if edition.remote() else tr(
             "You accept Live2D's agreements yourself; it needs the official SDK and a C++ compiler for now.",
             "需本人接受 Live2D 协议。目前还需要官方 SDK 和 C++ 编译器。",
             "ご自身で Live2D の契約に同意する必要があります。現在は公式 SDK と C++ コンパイラも必要です。")),
@@ -208,7 +213,7 @@ def Programs():
 
 
 def _program_page(shell) -> list[ft.Control]:
-    return [group(shell, tr("Runtimes", "运行时", "ランタイム"), _runtimes(shell)), Programs()]
+    return [group(shell, tr("Runtimes", "运行时", "ランタイム"), _runtimes(shell)), *([] if edition.remote() else [Programs()])]
 
 
 def _about(shell) -> list[ft.Control]:
@@ -217,7 +222,11 @@ def _about(shell) -> list[ft.Control]:
     return [
         group(shell, tr("About", "关于", "情報"), [
             row(shell, f"Fuwamado {__version__}"),
-            row(shell, tr("Data folder", "数据文件夹", "データフォルダー"), reveal, hint=str(app_data_dir())),
+            row(shell, tr("Browser edition", "浏览器版", "ブラウザー版"), hint=tr(
+                "Everything stays in this browser on this computer; nothing is sent to a server. Clearing the site's data deletes it.",
+                "所有内容只保存在本机的这个浏览器中，不会上传。清除网站数据会一并删除。",
+                "すべてこのコンピューターのこのブラウザーに保存され、送信されません。サイトデータを消去すると削除されます。")) if edition.in_browser() else
+            row(shell, tr("Data folder", "数据文件夹", "データフォルダー"), None if edition.remote() else reveal, hint=str(app_data_dir())),
         ]),
         group(shell, tr("Made with", "所用组件", "使用しているもの"), [
             row(shell, "Spine Runtimes", hint=tr("© Esoteric Software. Using them needs a Spine license of your own.", "© Esoteric Software，使用须持有自己的 Spine 许可。",

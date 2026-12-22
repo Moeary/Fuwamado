@@ -9,9 +9,9 @@ from pathlib import Path
 import flet as ft
 
 from ...bootstrap import temp_dir
+from ...core.results import results_dir
 from ...i18n import tr
 from ...studio import psd_tasks
-from ...studio.settings_manager import SettingsManager
 from .jobs import Jobs, free_path
 
 
@@ -31,7 +31,7 @@ class PsdState:
 class PsdStore(Jobs):
     def __init__(self, shell):
         self.shell = shell
-        self.state = PsdState(output=SettingsManager().get_output_dir("psd"))
+        self.state = PsdState(output=results_dir("psd"))
 
     def _set(self, psds: tuple[Path, ...]) -> None:
         state = self.state

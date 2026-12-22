@@ -5,9 +5,10 @@ from pathlib import Path
 
 import flet as ft
 
+from ... import edition
 from ...i18n import tr
 from ..components.columns import two_columns
-from ..components.form import badge, card, job_bar, note, path_input, text_input
+from ..components.form import badge, card, job_bar, note, path_input, reveal_look, text_input
 from ..components.page_frame import message
 from ..components.tool_dialogs import thumbnail
 from ..icons import AppIcon
@@ -22,10 +23,14 @@ def PsdTool():
     store, tooling, run = shell.tools.psd, shell.tooling, shell.page.run_task
     state, _ = ft.use_state(store.state)
     busy, psds, missing = bool(state.busy), state.psds, store.missing()
-    add = ft.FilledTonalButton(tr("Add PSD", "添加 PSD", "PSD を追加"), icon=AppIcon.OPEN_FILE, disabled=busy, on_click=lambda _e: run(tooling.add_psds))
+    add = ft.FilledTonalButton(tr("Add PSD project", "添加 PSD 工程", "PSD プロジェクトを追加") if edition.remote() else tr("Add PSD", "添加 PSD", "PSD を追加"),
+                               icon=AppIcon.ADD_FOLDER if edition.remote() else AppIcon.OPEN_FILE, disabled=busy, on_click=lambda _e: run(tooling.add_psds))
     if not psds:
         return card(shell, [message(
             shell, AppIcon.LAYERS, tr("Turn edited PSDs back into textures", "将编辑后的 PSD 写回贴图", "編集した PSD をテクスチャに戻す"),
+            tr("Send the whole PSD project folder (with snapshots and the .lpkpsd.json files) that this app or LpkUnpackerGUI made, after editing its PSDs.",
+               "编辑好 PSD 后，发送本软件或 LpkUnpackerGUI 生成的整个 PSD 工程文件夹（含 snapshots 与 .lpkpsd.json）。",
+               "PSD を編集したら、本アプリまたは LpkUnpackerGUI が作った PSD プロジェクトのフォルダー全体（snapshots と .lpkpsd.json を含む）を送ってください。") if edition.remote() else
             tr("For PSDs exported from a Live2D model here or in LpkUnpackerGUI; keep the .lpkpsd.json beside them. To export one, open the model in the editor's appearance tab.",
                "适用于由本软件或 LpkUnpackerGUI 从 Live2D 模型导出的 PSD，请保留旁边的 .lpkpsd.json。导出 PSD 请在编辑器的“外观”中进行。",
                "本アプリまたは LpkUnpackerGUI で Live2D モデルから書き出した PSD 用です。隣の .lpkpsd.json を残してください。書き出しはエディターの「外観」で行います。"),
@@ -47,7 +52,7 @@ def PsdTool():
     if outcome := state.outcome:
         main += [ft.Divider(height=1), ft.Row(spacing=Space.SM, controls=[
             ft.Text(tr("Result", "结果", "結果"), style=text_style(TYPE.subtitle)), ft.Container(expand=True, tooltip=str(outcome.path), content=note(shell, str(outcome.path), lines=1)),
-            ft.TextButton(tr("Open the folder", "打开文件夹", "フォルダーを開く"), icon=AppIcon.REVEAL, on_click=lambda _e: run(shell.reveal, outcome.path)),
+            ft.TextButton(reveal_look()["tooltip"], icon=reveal_look()["icon"], on_click=lambda _e: run(shell.reveal, outcome.path)),
             ft.TextButton(tr("Compare", "改前 / 改后对比", "比較"), icon=AppIcon.COMPARE, disabled=busy or outcome.metadata is None or not outcome.textures,
                           on_click=lambda _e: run(tooling.compare))])]
         if outcome.affected:
