@@ -190,7 +190,17 @@ def smoke(program: Path) -> None:
         launch(program, model)
     finally:
         if borrowed:
-            borrowed.unlink()  # not part of the build
+            give_back(borrowed)
+
+
+def give_back(library: Path) -> None:
+    """Not part of the build. Windows keeps it until the last renderer has ended."""
+    for _ in range(40):
+        try:
+            return library.unlink()
+        except PermissionError:
+            time.sleep(0.5)
+    raise SystemExit(f"{library.name} is still in use: a process of the app did not end")
 
 
 def launch(program: Path, model: Path) -> None:
@@ -201,11 +211,18 @@ def launch(program: Path, model: Path) -> None:
                    FUWAMADO_DATA_DIR=str(Path(tmp) / "data"))
         process = subprocess.Popen([str(program)], env=env, cwd=tmp)
         try:
+            try:
+                process.wait(SMOKE_TIMEOUT / 3)
+            except subprocess.TimeoutExpired:
+                if os.environ.get("CI") and sys.platform == "darwin":  # never anyone's own desktop
+                    subprocess.run(["screencapture", "-x", str(ROOT / "build/smoke.png")], check=False)
             process.wait(SMOKE_TIMEOUT)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
             print("The app did not quit by itself", flush=True)
+        for log in (Path(tmp) / "data").rglob("*.log"):
+            print(f"{log.name}:", *log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:], sep="\n  ", flush=True)
         if not report_path.is_file():
             raise SystemExit(f"Start-up check: no report (exit code {process.returncode})")
         report = json.loads(report_path.read_text(encoding="utf-8"))

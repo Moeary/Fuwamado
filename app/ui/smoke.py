@@ -105,6 +105,16 @@ async def _helpers(folder: Path) -> dict:
             "opencv": cv2.__version__, "psd_tools": psd_tools.__version__}
 
 
+def _situation(shell) -> dict:
+    """What to look at when a picture does not appear."""
+    page, viewer = shell.page, shell.viewer
+    player = viewer.player
+    return {"size": [page.width, page.height], "visible": page.window.visible, "focused": page.window.focused,
+            "minimized": page.window.minimized, "phase": viewer.state.phase, "player": None if player is None else {
+                "mounted": player.mounted, "renderer": player.renderer_pid, "frames": player.frames_rendered,
+                "error": player.last_error, "size": [player.width, player.height]}}
+
+
 async def run(shell, target: Path) -> None:
     report = {"version": __version__, "python": sys.version.split()[0], "packaged": is_packaged(),
               "data_dir": str(app_data_dir()), "spine": list(shell.state.runtimes.spine),
@@ -117,6 +127,6 @@ async def run(shell, target: Path) -> None:
                 report["editor"] = await _edit(shell, model, Path(folder))
                 report["helpers"] = await _helpers(Path(folder))
     except Exception:
-        report["error"] = traceback.format_exc()
+        report["error"], report["window"] = traceback.format_exc(), _situation(shell)
     await asyncio.to_thread(target.write_text, json.dumps(report, ensure_ascii=False, indent=2), "utf-8")
     await shell.close()
