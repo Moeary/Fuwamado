@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
+from flet_anim.spine.platforms import deployment_target
 from flet_anim.spine.runtime import LIBRARY, PINS, runtime_dir, runtime_home
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,8 +54,10 @@ def compile_runtime(family: str, jobs: int) -> tuple[int, str]:
 def build_converter(jobs: int) -> tuple[str, int, float, str]:
     """The skeleton version converter, from third_party/spine_converter."""
     started, folder, log = time.monotonic(), CONVERTER.parent / "build", ""
+    # As old a macOS as the runtimes allow, not only the one this machine runs.
+    target = [f"-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment_target()}"] if sys.platform == "darwin" else []
     for command in (["cmake", "-S", str(ROOT / "third_party/spine_converter"), "-B", str(folder),
-                     "-DCMAKE_BUILD_TYPE=Release"],
+                     "-DCMAKE_BUILD_TYPE=Release", *target],
                     ["cmake", "--build", str(folder), "--config", "Release", "--target", "lpk_spine_converter",
                      "--parallel", str(jobs)]):
         done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)

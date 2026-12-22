@@ -57,6 +57,7 @@ async def _main(page: ft.Page) -> None:
     Links.open_ticket, Links.close_ticket = folders.open_ticket, folders.close_ticket
     page.run_task(_start_live2d)
     shell = await open_page(page)
+    print("Fuwamado is ready", flush=True)  # in the browser's console: scripts/tools/web_smoke.py waits for it
     if not storage.owner:
         shell.notify("warning", tr("Nothing is saved in this tab", "此标签页的内容不会保存", "このタブの内容は保存されません"),
                      tr("Fuwamado is open in another tab, or the browser allows no storage.",

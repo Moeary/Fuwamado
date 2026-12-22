@@ -12,7 +12,8 @@ Steps:
    Live2D's agreements personally.
 2. Write pyproject.toml there from ``PYPROJECT`` with app/version.py's version.
 3. Run ``flet build`` there, for this machine's CPU only: the runtimes hold one.
-4. macOS: check the CPU of the executables. All: refuse a build with Live2D files.
+4. macOS: check the CPU of the executables, and that every library loads on
+   ``OLDEST_MACOS``. All: refuse a build with Live2D files.
 5. Launch the result with a temporary data folder and let it play the Lumi
    sample (app/ui/smoke.py): it must know it is packaged, find all five Spine
    runtimes in itself, show a picture that is not empty, convert and edit the
@@ -48,6 +49,7 @@ NAME = "Fuwamado"
 PLATFORMS = {"darwin": ("macos", "macOS"), "win32": ("windows", "Windows"), "linux": ("linux", "Linux")}
 LIVE2D_FILE = re.compile(r"Live2DCubismCore|flet_cubism\.(dylib|dll|so)|_live2d\.so", re.IGNORECASE)
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+OLDEST_MACOS = (14, 0)  # what the Spine runtimes are compiled for
 BUILD_ATTEMPTS, RETRY_WAIT = 2, 20
 SMOKE_TIMEOUT = 150
 
@@ -113,6 +115,7 @@ def stage(version: str) -> None:
     shutil.copy2(CONVERTER, converter)
     for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):  # must accompany the library
         shutil.copy2(ROOT / "third_party/spine_converter" / notice, converter)
+    shutil.copy2(ROOT / "docs/THIRD_PARTY_NOTICES.md", STAGE)
     (STAGE / "assets").mkdir()
     shutil.copy2(ICON, STAGE / "assets" / "icon.png")
     (STAGE / "pyproject.toml").write_text(PYPROJECT.format(version=version), encoding="utf-8")
@@ -162,6 +165,15 @@ def audit(target: str, out: Path) -> None:
         found = subprocess.check_output(["lipo", "-archs", str(binary)], text=True).split()
         if found != [cpu]:
             raise SystemExit(f"{binary} is built for {', '.join(found)}, not {cpu}")
+    if found := [f"{path.name} ({'.'.join(map(str, needs))})" for path in contents.rglob("*")
+                 if path.suffix in (".dylib", ".so") and path.is_file() and (needs := needed_macos(path)) > OLDEST_MACOS]:
+        raise SystemExit(f"These libraries need a newer macOS than {'.'.join(map(str, OLDEST_MACOS))}: {found[:5]}")
+
+
+def needed_macos(library: Path) -> tuple[int, ...]:
+    commands = subprocess.run(["otool", "-l", str(library)], capture_output=True, text=True, check=False).stdout
+    found = re.search(r"\bminos (\d+)\.(\d+)", commands)
+    return tuple(int(part) for part in found.groups()) if found else (0, 0)
 
 
 def smoke(program: Path) -> None:
@@ -171,7 +183,18 @@ def smoke(program: Path) -> None:
         model = anim.sample("spine")
     except FileNotFoundError:
         raise SystemExit("The check plays the Lumi sample. Run: pixi run samples") from None
-    with tempfile.TemporaryDirectory(prefix="fuwamado-smoke-") as tmp:
+    borrowed = None
+    if library := os.environ.get("SOFTWARE_OPENGL"):  # CI's Windows machines have no OpenGL driver
+        borrowed = Path(shutil.copy2(library, program.parent))
+    try:
+        launch(program, model)
+    finally:
+        if borrowed:
+            borrowed.unlink()  # not part of the build
+
+
+def launch(program: Path, model: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="fuwamado-smoke-", ignore_cleanup_errors=True) as tmp:
         report_path = Path(tmp) / "report.json"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "FLET_", "PIXI_", "CONDA_"))}
         env.update(FUWAMADO_SMOKE_REPORT=str(report_path), FUWAMADO_SMOKE_MODEL=str(model),
@@ -192,6 +215,7 @@ def smoke(program: Path) -> None:
         (not report["packaged"], "it does not know it is packaged"),
         (report["spine"] != list(PINS), "Spine runtimes are missing"),
         (not report.get("model", {}).get("drawn"), "the picture is empty"),
+        (not report.get("desktop", {}).get("drawn"), "the picture on the desktop is empty"),
         (not report.get("editor", {}).get("drawn"), "the editor's picture is empty"),
         (report.get("helpers", {}).get("psd_worker") is not True, "the PSD worker does not start"),
         (not report.get("helpers", {}).get("mcp_tools"), "the MCP server does not start"),

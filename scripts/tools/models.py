@@ -1,6 +1,7 @@
 """Collect public sample models for tests and trying out, in .models (never committed or packaged).
 
-    pixi run models
+    pixi run models          # both
+    pixi run models spine    # or live2d: only these
 
 Spine: the official examples of every runtime version, taken from the source
 archives `pixi run native` keeps in .native/cache; see each folder's license.txt.
@@ -64,5 +65,10 @@ def live2d() -> None:
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(line_buffering=True)
-    spine()
-    live2d()
+    wanted = sys.argv[1:] or ["spine", "live2d"]
+    if unknown := {*wanted} - {"spine", "live2d"}:
+        raise SystemExit(f"Unknown models: {', '.join(sorted(unknown))}")
+    if "spine" in wanted:
+        spine()
+    if "live2d" in wanted:
+        live2d()

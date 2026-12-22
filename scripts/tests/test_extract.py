@@ -33,7 +33,7 @@ def spine_wrapper(source: Path, folder: Path) -> Path:
     return model
 
 
-@unittest.skipUnless(MODELS.is_dir(), "run `pixi run models` first")
+@unittest.skipUnless((MODELS / "live2d").is_dir(), "run `pixi run models` first")
 class ExtractStoreTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)

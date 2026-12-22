@@ -82,7 +82,7 @@ class SourcesTest(unittest.TestCase):
         self.assertIsNotNone(toolchain.find_archive_extractor())
         self.assertEqual(len(sources.open_source(archive, self.temp).items), 2)
 
-    @unittest.skipUnless(MODELS.is_dir(), "run `pixi run models` first")
+    @unittest.skipUnless((MODELS / "live2d").is_dir(), "run `pixi run models` first")
     def test_package_inside_an_archive(self):
         lpk = write_lpk(MODELS / "live2d/Haru/Haru.model3.json", self.root / "haru.lpk")
         direct = sources.open_source(lpk, self.temp)
