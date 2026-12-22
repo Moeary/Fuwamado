@@ -10,6 +10,7 @@ isolate()
 from app.core.models import LibraryEntry
 from app.i18n import tr
 from app.presentation import curves, motions, playback, shortcuts
+from app.presentation.fonts import cjk_fallback
 from app.presentation.library_view import Query, apply
 from app.presentation.sheet import Cycle, loops, meshes_at
 from app.presentation.viewport import ZOOM_MAX, Stage, Viewport
@@ -106,6 +107,14 @@ class ViewportTest(unittest.TestCase):
         self.assertFalse(Stage(200, 200, (400, 400)).misfit)  # made smaller it stays sharp
         self.assertTrue(Stage(400, 400, (200, 200)).misfit)
         self.assertTrue(Stage(400, 200, (400, 400)).misfit)
+
+
+class FontsTest(unittest.TestCase):
+    def test_macos_is_asked_only_for_fonts_every_mac_has(self):
+        """For others the system stops the app and offers a download."""
+        for language in ("zh", "ja", "en"):
+            self.assertLessEqual({*cjk_fallback("macos", language)}, {
+                "PingFang SC", "Hiragino Sans GB", "Heiti SC", "Hiragino Sans", "Hiragino Kaku Gothic ProN"})
 
 
 class ShellRulesTest(unittest.TestCase):

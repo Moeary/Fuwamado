@@ -3,6 +3,9 @@
 Text is drawn from an ordered family list: the platform's Latin UI font, then
 the Chinese and Japanese UI fonts in the order the interface language needs.
 Flutter skips families it cannot find, so the whole list is handed over.
+
+macOS: only families every Mac has.  Naming one the system offers for download
+(Osaka, for example) stops the app at a question whether to fetch it.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ _PLATFORM_FONTS: dict[str, dict[str, tuple[str, ...]]] = {
     "macos": {
         "latin": ("Helvetica Neue",),
         "zh": ("PingFang SC", "Hiragino Sans GB", "Heiti SC"),
-        "ja": ("Hiragino Sans", "Hiragino Kaku Gothic ProN", "Osaka"),
+        "ja": ("Hiragino Sans", "Hiragino Kaku Gothic ProN"),
     },
     "linux": {
         "latin": ("Noto Sans", "Cantarell", "Ubuntu", "DejaVu Sans"),

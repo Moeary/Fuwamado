@@ -58,4 +58,6 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - Flutter 网页版不能用系统字体，中日韩字形由 `web_fonts.py` 下载后随站点提供。
 - 网页端的临时结果用 `core/results.py` 的 `results_dir`；写进数据目录的内容会占用浏览器存储。
 - 桌面浮窗（`stores/desktop.py`）是预览播放器的副本，窗口由 `flet_anim.pet` 提供：隐藏时不产帧，取景期间以近乎全透明显示；编辑后或临时的模型另存一份文件。打包后浮窗由成品自身绘制（`services/own_client.py`），否则 flet-desktop 会去下载客户端。
+- macOS 的字体名只写系统自带的：写到可下载的字体（如 Osaka），系统会弹窗询问并停住程序。
+- 打包后的子进程只经 `PYTHONPATH` 找包，`.pth` 由 `python_command` 的启动代码处理（Windows 的 pywin32 靠它）。
 - Stack 里的画布要写 left/top/right/bottom=0。
