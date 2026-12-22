@@ -1,0 +1,80 @@
+name: Prepare
+description: Pixi, what drawing without a screen or a graphics card needs, the native libraries and the sample models
+
+inputs:
+  flutter:
+    description: "true: also what flet build compiles with on Linux"
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+      with:
+        pixi-version: v0.86.0
+        locked: true
+        cache: true
+
+    - name: Linux libraries and a virtual screen
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        FLUTTER: ${{ inputs.flutter }}
+      run: |
+        packages="xvfb xauth shared-mime-info libgl1-mesa-dri libglx-mesa0 libgl1 libegl1 libegl-mesa0 libgles2 libglu1-mesa libgtk-3-0t64 libmpv2 libsecret-1-0 libgstreamer-plugins-base1.0-0 libunwind8 libasound2t64 dbus-x11 libarchive-tools"
+        if [ "$FLUTTER" = true ]; then
+          packages="$packages binutils clang cmake lld llvm ninja-build pkg-config libgtk-3-dev libsecret-1-dev libunwind-dev libasound2-dev libmpv-dev"
+        fi
+        fetch() {
+          sudo timeout 240 apt-get update -qq &&
+            sudo timeout 240 apt-get install -y --no-install-recommends --download-only $packages
+        }
+        # The runner's mirror can drop to a few kilobytes per second; what was fetched is kept.
+        if ! fetch; then
+          sudo grep -rl azure.archive.ubuntu.com /etc/apt | xargs -r sudo sed -i s/azure.archive.ubuntu.com/archive.ubuntu.com/g
+          fetch
+        fi
+        sudo apt-get install -y --no-install-recommends $packages
+        {
+          echo "LIBGL_ALWAYS_SOFTWARE=1"
+          echo "GTK_A11Y=none"
+          echo "GDK_BACKEND=x11"
+          echo "DISPLAY=:97"
+        } >> "$GITHUB_ENV"
+        Xvfb :97 -screen 0 1360x900x24 +extension GLX -nolisten tcp >"$RUNNER_TEMP/xvfb.log" 2>&1 &
+
+    # Hosted Windows machines have no OpenGL driver. For the tests Mesa goes beside
+    # python.exe; build.py lends it to the finished app for its start-up check only.
+    - name: Mesa software OpenGL for Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $archive = Join-Path $env:RUNNER_TEMP mesa.7z
+        Invoke-WebRequest -Uri https://github.com/mmozeiko/build-mesa/releases/download/26.3.1/mesa-llvmpipe-x64-26.3.1.7z -OutFile $archive
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12') { throw 'Unexpected Mesa checksum' }
+        $python = Join-Path $env:GITHUB_WORKSPACE .pixi\envs\default
+        7z x $archive "-o$python" opengl32.dll libEGL.dll -y
+        if ($LASTEXITCODE -ne 0) { throw 'Could not extract Mesa' }
+        "SOFTWARE_OPENGL=$python\opengl32.dll" >> $env:GITHUB_ENV
+
+    # Without the source archives (some 500 MB): the models are taken from them beforehand.
+    - name: Native libraries kept from an earlier run
+      id: native
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .native/abi2
+          .native/converter/lpk_spine_converter.*
+          .models/spine
+        key: native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixi.lock', 'scripts/tools/native.py', 'scripts/tools/models.py', 'third_party/**') }}
+
+    - name: Compile the Spine runtimes and the converter
+      if: steps.native.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        pixi run native
+        pixi run models spine
+
+    - name: The Lumi sample
+      shell: bash
+      run: pixi run samples
