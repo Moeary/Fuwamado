@@ -21,7 +21,7 @@ from ...bootstrap import temp_dir
 from ...config import app_config
 from ...core import animation_render
 from ...core.loading import load_model
-from ...core.models import LIVE2D
+from ...core.models import LIVE2D, SPINE
 from ...core.sources import Source, SourceError, open_source
 from ...i18n import tr
 from ...paths import app_data_dir
@@ -82,6 +82,7 @@ class EditorStore(Jobs, StageStore):
         self.time = 0.0
         self.recovery = RecoveryStore(app_data_dir() / "recovery")
         self._identity = uuid.uuid4().hex
+        self._opened_as = None  # what ``edit_state`` was when the model was opened
         self._restored: str | None = None
         self._recovery_token = None
         self._recovery_at = 0.0
@@ -148,6 +149,7 @@ class EditorStore(Jobs, StageStore):
         self._identity = uuid.uuid4().hex
         self._restored = restored["id"] if restored else None
         self._recovery_token, self._recovery_at = None, time.monotonic()
+        self._opened_as = None if restored else (doc.signature(), doc.unsaved_look())
         state.recovery_time = state.recovery_error = state.saved = ""
         state.recovered = restored is not None
         if restored:
@@ -203,6 +205,11 @@ class EditorStore(Jobs, StageStore):
             await asyncio.to_thread(doc.close)
         if source is not None:
             await asyncio.to_thread(source.dispose)
+
+    def edit_state(self):
+        """What the model was changed to since it was opened, None while it is the opened one."""
+        now = self.doc.signature(), self.doc.unsaved_look()
+        return None if now == self._opened_as else now
 
     async def close_model(self) -> None:
         self._generation += 1
@@ -320,6 +327,14 @@ class EditorStore(Jobs, StageStore):
         self.doc.animation_selected(name)
         self.show_track()
         self.show_pose()
+
+    def adopt(self, animation: str, view, skin: str = "") -> None:
+        """Go on with the motion and view the same model has in the preview."""
+        if self.doc is not None and animation:
+            self.select_animation(animation)
+        if skin and self.state.kind == SPINE and skin in self.doc.session.skin_names:
+            self.doc.set_skin(skin)
+        self._show(view)
 
     def toggle_play(self) -> None:
         if self.state.playing:
@@ -444,12 +459,6 @@ class EditorStore(Jobs, StageStore):
         if self._dragging:
             self._dragging = False
             self.doc.drag_end()
-
-    # ── the view ─────────────────────────────────────────────────────────────
-
-    def set_backdrop(self, backdrop: str) -> None:
-        app_config.set("backdrop", backdrop)
-        self.state.backdrop = backdrop
 
     # ── background work ──────────────────────────────────────────────────────
 

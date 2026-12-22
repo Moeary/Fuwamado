@@ -1,13 +1,15 @@
 import re
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from isolation import ROOT, isolate
 
 isolate()
 
 from app.core.models import LibraryEntry
-from app.presentation import curves, playback, shortcuts
+from app.i18n import tr
+from app.presentation import curves, motions, playback, shortcuts
 from app.presentation.library_view import Query, apply
 from app.presentation.viewport import ZOOM_MAX, Stage, Viewport
 from app.ui import routes, tokens
@@ -34,6 +36,30 @@ class LibraryViewTest(unittest.TestCase):
         self.assertEqual(self.names(text="models BETA"), ["Beta"])
         self.assertEqual(self.names(kind="live2d"), ["alpha"])
         self.assertEqual(self.names(favorites=True), ["alpha"])
+
+
+def action(index, group, title=""):
+    return SimpleNamespace(index=index, group=group, label=f"{group}[{index}] · {title}" if group is not None else title)
+
+
+class MotionsTest(unittest.TestCase):
+    def test_words(self):
+        self.assertEqual(motions.words("TapBody"), ["tap", "body"])
+        self.assertEqual(motions.words("touch_head2"), ["touch", "head", "2"])
+        self.assertEqual(motions.readable("haru_g_m15"), "haru g m15")  # not all known: as the author wrote it
+
+    def test_titles(self):
+        idle, tap = tr("Idle", "待机", "待機"), tr("Tap Body", "点击身体", "タップ体")
+        found = motions.titles([action(0, "Idle"), action(1, "Idle"), action(2, "TapBody"), action(3, "", "wave"), action(4, None, "walk")])
+        self.assertEqual([t.text for t in found], [f"{idle} 1", f"{idle} 2", tap, "wave", "walk"])
+        self.assertEqual(found[0].detail, "Idle[0] · ")
+
+    def test_answers_to_a_click(self):
+        actions = [action(0, "Idle"), action(1, "TapBody"), action(2, "TapHead"), action(3, "TapBody"), action(4, "Flick")]
+        self.assertEqual(motions.answers(actions, ["HitAreaHead"]), (2,))
+        self.assertEqual(motions.answers(actions, ["Body"], current=1), (3,))
+        self.assertEqual(motions.answers(actions, []), (1, 3, 4))
+        self.assertEqual(motions.answers(actions[:1], ["Head"]), ())
 
 
 class ViewportTest(unittest.TestCase):

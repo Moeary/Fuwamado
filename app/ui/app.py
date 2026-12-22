@@ -27,7 +27,7 @@ def App(shell: Shell):
     def body() -> ft.Control:
         return ft.Row(expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
             build_rail(shell),
-            ft.VerticalDivider(width=1),
+            ft.VerticalDivider(width=1, visible=not shell.state.immersive),
             ft.Container(expand=True, key=destination, content=PAGES[destination]()),
         ])
 
@@ -40,7 +40,7 @@ def mount(page: ft.Page, *, size: tuple[float, float], theme_override: str = "",
     register_shell(shell)
     page.on_resize = shell.on_resize
     page.on_platform_brightness_change = shell.sync_brightness
-    page.on_keyboard_event = shell.editing.on_key
+    page.on_keyboard_event = shell.on_key
     shell.apply_theme()
     page.render(App, shell)
     if edition.remote():

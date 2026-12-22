@@ -4,7 +4,9 @@ from __future__ import annotations
 import flet as ft
 
 from ... import edition
+from ...config import app_config
 from ...i18n import tr
+from ...presentation import shortcuts
 from ..icons import AppIcon
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Space
@@ -34,6 +36,12 @@ def row(shell, title: str, control: ft.Control | None = None, hint: str = "") ->
         texts.append(ft.Text(hint, style=text_style(TYPE.meta, color=palette.on_surface_variant), selectable=True))
     return ft.Container(padding=ft.Padding.symmetric(vertical=Space.SM), content=ft.Row(spacing=Space.LG, controls=[
         ft.Column(expand=True, tight=True, spacing=Space.XXS, controls=texts), *([control] if control else [])]))
+
+
+def hint(text: str, action: str) -> str:
+    """A tooltip with the action's shortcut."""
+    keys = shortcuts.table(app_config.get("shortcuts")).get(action, "")
+    return f"{text}  {shortcuts.pretty(keys)}" if keys else text
 
 
 def choice(value, options: dict, on_change, *, disabled: bool = False) -> ft.Control:

@@ -161,6 +161,8 @@ class Radius:
 
 # What a picture or animation is laid on: content the user chooses, the same in both themes.
 PICTURE_GROUNDS = {"white": "#FFFFFF", "black": "#000000", "green": "#00B140"}
+PICTURE_SWATCHES = ("#FFFFFF", "#D5D8DC", "#7F8FA6", "#3B4252", "#000000", "#F8D7DA", "#FCE8C8", "#D8F0D0", "#CFE6FA", "#E3D7F5",
+                    "#00B140", "#0047BB")  # offered for a colour of the user's own
 CHECKER = ("#FFFFFF", "#D5D8DC")  # the usual picture of transparency
 
 
@@ -181,6 +183,9 @@ class Size:
     CARD = 200  # a model card's widest width; the grid fits as many as it can
     INSPECTOR = 320  # the viewer's side panel
     SEARCH_FIELD = 260
+    STAGE_BAR = 56
+    FILM = 64  # a picture of the filmstrip
+    SMALL_DIALOG = 360
     DIALOG_MAX_WIDTH = 560
     FORM_MAX_WIDTH = 760
     GRID_MAX_WIDTH = 1800

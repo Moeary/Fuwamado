@@ -19,13 +19,14 @@ from ..core import runtimes
 from ..core.animation_render import safe_name
 from ..core.results import results_dir
 from ..i18n import current_language, tr
+from ..presentation import shortcuts
 from ..studio.animation_export import SUFFIXES
 from ..studio.settings_manager import SettingsManager
 from . import routes
 from .editing import Editing
 from .layout import LayoutState
 from .services import desktop, pickers, transfer
-from .services.dialogs import confirm
+from .services.dialogs import confirm, dialog_open
 from .services.notify import notice
 from .stores.app_state import AppState, forget_shell
 from .stores.editor import EditorStore
@@ -36,6 +37,7 @@ from .stores.tools import PSD, ToolsStore
 from .stores.viewer import READY, ViewerStore
 from .theme import apply_theme, resolve_mode, set_text_scale
 from .tooling import Tooling
+from .viewing import Viewing
 
 _log = logging.getLogger(__name__)
 
@@ -56,6 +58,7 @@ class Shell:
         )
         self.library = LibraryStore(self)
         self.viewer = ViewerStore(self)
+        self.viewing = Viewing(self)
         self.extract = ExtractStore(self)
         self.editor = EditorStore(self)
         self.editing = Editing(self)
@@ -107,6 +110,7 @@ class Shell:
             self._stage = destination
         if destination in routes.SECONDARY and self.state.destination not in routes.SECONDARY:
             self._back = self.state.destination
+        self.state.immersive = False
         self.state.destination = destination
 
     def enter(self, entry: str) -> None:
@@ -316,6 +320,19 @@ class Shell:
         live2d.forget()
         await self.refresh_runtimes()
 
+    # ── the keyboard ─────────────────────────────────────────────────────────
+
+    def on_key(self, event: ft.KeyboardEvent) -> None:
+        pressed = shortcuts.spell(event.key, shift=event.shift, ctrl=event.ctrl, alt=event.alt, meta=event.meta)
+        if self.key_catcher is not None:
+            self.key_catcher(pressed)
+        elif dialog_open(self.page):
+            return
+        elif self.state.destination == routes.EDITOR:
+            self.editing.on_key(pressed)
+        elif self.state.destination == routes.VIEWER:
+            self.viewing.on_key(pressed)
+
     # ── window and preferences ───────────────────────────────────────────────
 
     def on_resize(self, event: ft.PageResizeEvent) -> None:
@@ -348,6 +365,14 @@ class Shell:
     def set_setting(self, key: str, value) -> None:
         """A preference that is read where it is used."""
         app_config.set(key, value)
+        self.state.settings_revision += 1
+
+    def set_backdrop(self, backdrop: str, color: str = "") -> None:
+        """What the model stands on, in the preview and the editor."""
+        app_config.set("backdrop", backdrop)
+        if color:
+            app_config.set("backdrop_color", color)
+        self.viewer.state.backdrop = self.editor.state.backdrop = backdrop
         self.state.settings_revision += 1
 
     def set_output_root(self, folder: str) -> None:

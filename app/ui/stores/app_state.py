@@ -20,6 +20,7 @@ class AppState:
     layout: LayoutState = field(default_factory=lambda: LayoutState(1280, 800))
     destination: str = LIBRARY
     settings_section: str = "general"
+    immersive: bool = False  # only the model shows
     language: str = "zh"
     theme_mode: str = "auto"
     brightness: str = "light"  # what shows now; "auto" follows the system

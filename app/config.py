@@ -23,7 +23,7 @@ LANGUAGES = ("zh", "en", "ja")
 TEXT_SCALES = (0.9, 1.0, 1.1, 1.2)
 RENDER_FPS = (24, 30, 60)
 RENDER_SCALES = (1.0, 1.5, 2.0)
-BACKDROPS = ("theme", "checker", "black", "white", "green")
+BACKDROPS = ("theme", "checker", "black", "white", "green", "custom")
 
 DEFAULTS: dict[str, Any] = {
     "language": "zh",
@@ -33,6 +33,13 @@ DEFAULTS: dict[str, Any] = {
     "render_fps": 60,
     "render_scale": 1.5,  # 2.0 halves the frame rate of a full-size stage (measured on an M5)
     "backdrop": "theme",
+    "backdrop_color": "#7F8FA6",  # the "custom" one
+    "filmstrip": False,
+    "react_to_clicks": True,
+    "follow_pointer": True,  # Live2D, like the three below
+    "auto_blink": True,
+    "auto_breath": True,
+    "physics": True,
     "inspector_width": 320,
     "export_dir": "",
     # the editor

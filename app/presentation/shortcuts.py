@@ -1,4 +1,4 @@
-"""The editor's keyboard shortcuts as text such as ``Mod+Shift+Z``; "Mod" is Command on a Mac, Ctrl elsewhere."""
+"""The stage's keyboard shortcuts as text such as ``Mod+Shift+Z``; "Mod" is Command on a Mac, Ctrl elsewhere."""
 from __future__ import annotations
 
 import sys
@@ -36,7 +36,11 @@ DEFAULTS: dict[str, str] = {
     "zoom_in": "Mod+=",
     "zoom_out": "Mod+-",
     "zoom_fit": "Mod+0",
+    "next_model": "Arrow Right",
+    "previous_model": "Arrow Left",
+    "immersive": "F",
 }
+PREVIEW = ("next_model", "previous_model", "immersive")  # only while looking at a model
 MODIFIERS = ("Mod", "Alt", "Shift")
 _NAMES = {" ": "Space", "Backspace": "Delete", "Numpad Enter": "Enter"}  # a Mac's Delete key is Backspace
 
@@ -76,5 +80,5 @@ def pretty(shortcut: str, platform: str = sys.platform) -> str:
         return shortcut.replace("Mod", "Ctrl").replace("Arrow ", "")
     *held, key = shortcut.split("+")
     signs = {"Alt": "⌥", "Shift": "⇧", "Mod": "⌘"}
-    key = {"Arrow Up": "↑", "Arrow Down": "↓", "Delete": "⌫", "Escape": "esc"}.get(key, key)
+    key = {"Arrow Up": "↑", "Arrow Down": "↓", "Arrow Left": "←", "Arrow Right": "→", "Delete": "⌫", "Escape": "esc"}.get(key, key)
     return "".join(sign for name, sign in signs.items() if name in held) + key

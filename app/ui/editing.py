@@ -20,7 +20,7 @@ from .components.export_dialog import show_export
 from .components.form import note
 from .look_editing import LookEditing
 from .services import pickers
-from .services.dialogs import confirm, dialog_open, prompt_text
+from .services.dialogs import confirm, prompt_text
 from .stores.editor import READY
 from .stores.jobs import REFUSED, free_path
 from .theme import text_style
@@ -191,14 +191,10 @@ class Editing:
 
     # ── the keyboard ─────────────────────────────────────────────────────────
 
-    def on_key(self, event: ft.KeyboardEvent) -> None:
+    def on_key(self, pressed: str) -> None:
         shell, store = self.shell, self.store
-        if shell.key_catcher is not None:
-            shell.key_catcher(shortcuts.spell(event.key, shift=event.shift, ctrl=event.ctrl, alt=event.alt, meta=event.meta))
+        if store.state.phase != READY:
             return
-        if shell.state.destination != routes.EDITOR or store.state.phase != READY or dialog_open(self.page):
-            return
-        pressed = shortcuts.spell(event.key, shift=event.shift, ctrl=event.ctrl, alt=event.alt, meta=event.meta)
         action = shortcuts.find(pressed, app_config.get("shortcuts"))
         if not action or (shell.typing and action != "save"):
             return
@@ -213,7 +209,7 @@ class Editing:
         }
         if action in common:
             common[action]()
-        else:
+        elif action not in shortcuts.PREVIEW:
             store.doc.shortcut(action)
 
 

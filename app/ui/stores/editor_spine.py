@@ -169,6 +169,14 @@ class SpineDocument:
         (target / SPINE_EDITOR_MANIFEST).unlink(missing_ok=True)
         return model
 
+    def unsaved_look(self) -> tuple:
+        """What the file cannot hold: the slots taken out of the picture. For ``dress``."""
+        return tuple(sorted(self.state.hidden))
+
+    @staticmethod
+    def dress(player: EditorSpine, look: tuple) -> None:
+        player.hide_slots(look)
+
     def shortcut(self, action: str) -> None:
         """Single keys that mean something only for Spine, or something else than for Live2D."""
         state = self.state

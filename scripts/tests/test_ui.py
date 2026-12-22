@@ -12,8 +12,9 @@ import flet as ft
 from pages import PageCase, walk
 
 from app.config import app_config
-from app.core.models import LibraryEntry
+from app.core.models import IMAGE, LibraryEntry
 from app.core.runtimes import RuntimeStatus
+from app.core.sources import Item
 from app.i18n import tr
 from app.presentation import shortcuts
 from app.ui import routes
@@ -67,7 +68,7 @@ class PagesTest(PageCase):
         await self.texts()
 
         def press(key):
-            shell.editing.on_key(ft.KeyboardEvent(name="keyboard_event", control=self.page, key=key, shift=False, ctrl=False, alt=False, meta=False))
+            shell.on_key(ft.KeyboardEvent(name="keyboard_event", control=self.page, key=key, shift=False, ctrl=False, alt=False, meta=False))
 
         press("Shift Left")
         self.assertIsNotNone(shell.key_catcher)
@@ -89,6 +90,44 @@ class PagesTest(PageCase):
             gc.collect()
             self.assertIs(player.page, self.page)
         store.player = None
+
+    async def test_only_the_model(self):
+        """The panels are hidden, so the player stays where it is and does not start again."""
+        shell, store = self.shell, self.shell.viewer
+        store.player = player = ft.Image("x.png")
+        store.state.name, store.state.path, store.state.phase = "hero", "/m/hero.json", READY
+        shell.select(routes.VIEWER)
+        await self.texts()
+
+        def visible():
+            return {c.value for c in walk(self.page.views[0]) if isinstance(c, ft.Text) and shown(c)}
+
+        def shown(control):
+            while isinstance(control, ft.Control):
+                if not control.visible:
+                    return False
+                control = control.parent
+            return True
+
+        self.assertIn("hero", visible())
+        key = {"name": "keyboard_event", "control": self.page, "shift": False, "ctrl": False, "alt": False, "meta": False}
+        shell.on_key(ft.KeyboardEvent(key="F", **key))
+        await self.texts()
+        self.assertTrue(shell.state.immersive)
+        self.assertNotIn("hero", visible())
+        self.assertIs(player.page, self.page)
+        shell.on_key(ft.KeyboardEvent(key="Escape", **key))
+        self.assertFalse(shell.state.immersive)
+        store.player = None
+
+    async def test_going_through_a_source(self):
+        shell, state = self.shell, self.shell.viewer.state
+        pictures = tuple(Item(Path(f"/m/{n}.png"), n, IMAGE) for n in "abc")
+        state.items, state.path, state.origin = pictures, "/m/a.png", "/m/a.png"
+        await shell.viewing.step(-1)
+        self.assertEqual((state.origin, state.kind), ("/m/c.png", IMAGE))
+        await shell.viewing.step(1)
+        self.assertEqual(state.origin, "/m/a.png")
 
     async def test_missing_model_reports_instead_of_raising(self):
         await self.shell.open_model("/nowhere/hero.model3.json")

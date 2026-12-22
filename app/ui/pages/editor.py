@@ -7,12 +7,12 @@ from ... import edition
 from ...config import app_config
 from ...core.models import LIVE2D
 from ...i18n import tr
-from ...presentation import curves, playback, shortcuts
-from ...presentation.library_view import kind_label
-from ..components.form import badge, note, number_input
+from ...presentation import curves, playback
+from ..components.form import badge, hint, note, number_input
 from ..components.page_frame import message
 from ..components.split_handle import SplitHandle
 from ..components.stage import backdrop, backdrop_menu, player_layer, scroll_zoom, zoom_buttons
+from ..components.stage_bar import stage_bar
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
 from ..stores.editor import EMPTY, FAILED, LOADING, READY
@@ -21,12 +21,6 @@ from ..tokens import TYPE, Radius, Size, Space
 from .editor_live2d import live2d_panel, live2d_tools
 
 CURVE_HEIGHT = 170
-
-
-def hint(text: str, action: str) -> str:
-    """A tooltip with the action's shortcut."""
-    keys = shortcuts.table(app_config.get("shortcuts")).get(action, "")
-    return f"{text}  {shortcuts.pretty(keys)}" if keys else text
 
 
 def button(shell, icon, tip: str, action, *, on: bool = False, disabled: bool = False) -> ft.IconButton:
@@ -51,13 +45,8 @@ def _status(shell) -> str:
 def _bar(shell) -> ft.Control:
     store, editing, run = shell.editor, shell.editing, shell.page.run_task
     state = store.state
-    palette = palette_for(shell.page)
     off = state.phase != READY or bool(state.busy)
-    title = [ft.Text(state.name, style=text_style(TYPE.subtitle), max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, tooltip=state.path)]
-    if state.kind:
-        title.append(badge(shell, kind_label(state.kind)))
-    if state.dirty:
-        title.append(badge(shell, tr("Unsaved", "未保存", "未保存"), "warning"))
+    marks = [badge(shell, tr("Unsaved", "未保存", "未保存"), "warning")] if state.dirty else []
     right: list[ft.Control] = []
     if state.busy:
         right += [ft.ProgressRing(value=state.progress, width=Size.ICON, height=Size.ICON), note(shell, state.busy, lines=1),
@@ -79,13 +68,7 @@ def _bar(shell) -> ft.Control:
         ft.FilledButton(tr("Save", "保存", "保存"), icon=AppIcon.SAVE, disabled=off, tooltip=hint(
             tr("Save an edited copy", "将编辑后的副本保存到新文件夹", "編集済みコピーを保存"), "save"), on_click=lambda _e: run(editing.save)),
     ]
-    return ft.Container(
-        bgcolor=palette.surface, height=56, padding=ft.Padding.symmetric(horizontal=Space.LG),
-        content=ft.Row(spacing=Space.SM, controls=[
-            ft.Column(expand=True, tight=True, spacing=0, controls=[
-                ft.Row(spacing=Space.SM, controls=title),
-                *([note(shell, text, lines=1)] if (text := _status(shell)) else [])]),
-            *right]))
+    return stage_bar(shell, state, marks=marks, detail=note(shell, text, lines=1) if (text := _status(shell)) else None, right=right)
 
 
 # ── the stage ────────────────────────────────────────────────────────────────
@@ -115,7 +98,7 @@ def _stage(shell) -> ft.Control:
         ft.Container(
             bgcolor=palette_for(shell.page).surface, height=44, padding=ft.Padding.symmetric(horizontal=Space.SM),
             content=ft.Row(spacing=0, scroll=ft.ScrollMode.AUTO, controls=[
-                *tools, *zoom_buttons(store, disabled=not ready), backdrop_menu(state, store.set_backdrop)])),
+                *tools, *zoom_buttons(store, disabled=not ready), backdrop_menu(shell, state)])),
     ])
 
 

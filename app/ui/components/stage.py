@@ -9,12 +9,13 @@ from functools import cache
 import flet as ft
 from PIL import Image
 
-from ...config import BACKDROPS
+from ...config import BACKDROPS, app_config
 from ...i18n import tr
 from ...presentation.viewport import STEP
 from ..icons import AppIcon
 from ..theme import palette_for, text_style
 from ..tokens import CHECKER, PICTURE_GROUNDS, TYPE, Size
+from .color_dialog import show_color
 
 WHEEL = 0.0015  # zoom per logical pixel scrolled
 CHECK = 12  # logical pixels per square
@@ -27,6 +28,7 @@ def backdrop_label(name: str) -> str:
         "black": tr("Black", "黑色", "黒"),
         "white": tr("White", "白色", "白"),
         "green": tr("Green screen", "绿幕", "グリーンバック"),
+        "custom": tr("Own colour…", "自定义颜色…", "色を選ぶ…"),
     }[name]
 
 
@@ -44,14 +46,22 @@ def _checker_tile() -> bytes:
 def backdrop(shell, name: str) -> dict:
     if name == "checker":
         return {"image": ft.DecorationImage(src=_checker_tile(), repeat=ft.ImageRepeat.REPEAT)}
+    if name == "custom":
+        return {"bgcolor": app_config.get("backdrop_color")}
     return {"bgcolor": PICTURE_GROUNDS.get(name, palette_for(shell.page).lowest)}
 
 
-def backdrop_menu(state, on_pick: Callable[[str], None]) -> ft.Control:
+def backdrop_menu(shell, state) -> ft.Control:
+    def pick(name: str) -> None:
+        if name == "custom":
+            show_color(shell, app_config.get("backdrop_color"), lambda color: shell.set_backdrop(name, color))
+        else:
+            shell.set_backdrop(name)
+
     return ft.PopupMenuButton(
         icon=AppIcon.BACKDROP, tooltip=tr("Background", "背景", "背景"),
         items=[ft.PopupMenuItem(content=backdrop_label(b), checked=b == state.backdrop,
-                                on_click=lambda _e, b=b: on_pick(b)) for b in BACKDROPS])
+                                on_click=lambda _e, b=b: pick(b)) for b in BACKDROPS])
 
 
 def scroll_zoom(store) -> Callable[[ft.ScrollEvent], None]:

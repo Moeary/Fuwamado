@@ -6,9 +6,8 @@ from dataclasses import replace
 
 import flet as ft
 
-from ...config import app_config
 from ...i18n import tr
-from ...presentation import shortcuts
+from ..components.form import hint as _hint
 from ..components.form import note, number_input, text_input
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
@@ -16,11 +15,6 @@ from ..stores.editor_live2d import BOX, LOOK, MOVE, PARAMETERS, PARTS, PICK
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Size, Space
 from .editor_look import look_tab
-
-
-def _hint(text: str, action: str) -> str:
-    keys = shortcuts.table(app_config.get("shortcuts")).get(action, "")
-    return f"{text}  {shortcuts.pretty(keys)}" if keys else text
 
 
 def _button(shell, icon, tip: str, action, *, on: bool = False, disabled: bool = False) -> ft.IconButton:

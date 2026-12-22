@@ -35,6 +35,7 @@ def build_rail(shell) -> ft.NavigationRail:
             shell.enter(routes.PRIMARY[index])
 
     return ft.NavigationRail(
+        visible=not shell.state.immersive,
         selected_index=routes.PRIMARY.index(entry) if entry in routes.PRIMARY else None,
         label_type=ft.NavigationRailLabelType.ALL,
         min_width=Size.NAV_RAIL,

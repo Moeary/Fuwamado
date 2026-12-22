@@ -13,6 +13,7 @@ from app.config import DEFAULTS, Settings
 from app.core import scanner
 from app.core.library import Library, LibraryError
 from app.core.models import ScannedModel, ScanResult
+from app.core.schemes import Scheme, Schemes
 from app.core.thumbnails import ThumbnailQueue, cache_file
 
 
@@ -152,6 +153,26 @@ class ThumbnailTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(queue.failed(bad))
             self.assertIsNotNone(queue.cached(ok))
             await queue.close()
+
+
+class SchemesTest(TempCase):
+    def test_saved_by_model(self):
+        path = self.folder / "schemes.json"
+        schemes, smile = Schemes(path), Scheme("smile", {"ParamMouth": 1.0}, "F01")
+        schemes.save("/a", Scheme("smile"))
+        schemes.save("/a", smile)
+        schemes.save("/b", Scheme("shy", {"ParamCheek": 0.5}))
+        self.assertEqual(Schemes(path).of("/a"), (smile,))
+        schemes.remove("/a", "smile")
+        self.assertEqual((schemes.of("/a"), len(schemes.of("/b"))), ((), 1))
+
+    def test_damaged_entries_are_left_out(self):
+        path = self.folder / "schemes.json"
+        path.write_text('{"/a": {"x": {"parameters": {"P": "high"}}, "y": 3, "ok": {"parameters": {"P": 1}}}, "/b": []}', encoding="utf-8")
+        self.assertEqual([s.name for s in Schemes(path).of("/a")], ["ok"])
+        self.assertEqual(Schemes(path).of("/b"), ())
+        path.write_text("{", encoding="utf-8")
+        self.assertEqual(Schemes(path).of("/a"), ())
 
 
 if __name__ == "__main__":

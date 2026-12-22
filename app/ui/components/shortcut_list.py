@@ -27,6 +27,9 @@ def labels() -> dict[str, dict[str, str]]:
             "show_all": tr("Show everything", "显示全部", "すべて表示"), "zoom_in": tr("Zoom in", "放大", "拡大"), "zoom_out": tr("Zoom out", "缩小", "縮小"),
             "zoom_fit": tr("Fit the view", "适应窗口", "全体を表示"), "tab_1": tr("First panel", "第一个面板", "1 番目のパネル"),
             "tab_2": tr("Second panel", "第二个面板", "2 番目のパネル"), "tab_3": tr("Third panel", "第三个面板", "3 番目のパネル")},
+        tr("Looking", "看模型", "表示"): {
+            "next_model": tr("Next model", "下一个模型", "次のモデル"), "previous_model": tr("Previous model", "上一个模型", "前のモデル"),
+            "immersive": tr("Only the model, without panels", "只看模型（隐藏面板）", "モデルだけを表示")},
         "Live2D": {
             "tool_move": tr("Move the view (Spine: move bones)", "移动视图（Spine：平移骨骼）", "ビューの移動（Spine：移動）"),
             "tool_pick": tr("Pick parts (Spine: turn bones)", "点选部件（Spine：旋转骨骼）", "クリック選択（Spine：回転）"),

@@ -12,7 +12,7 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - `app/studio`：从 LpkUnpackerGUI 移植的核心（无 Qt），保持原样以便对照上游；ruff 规则放宽
 - `app/live2d`、`app/spine`：编辑器用的渲染器，由 flet-anim 在独立进程按模块路径载入
 - `app/presentation`：纯计算（筛选排序、视图变换）；不得导入 flet
-- `app/ui`：`shell.py` 统筹，`stores/` 存状态，`pages/` 与 `components/` 只负责呈现
+- `app/ui`：`shell.py` 统筹，`viewing.py` / `editing.py` 是预览 / 编辑的操作与按键，`stores/` 存状态，`pages/` 与 `components/` 只负责呈现
 - `scripts/tools`：`native.py` 编译 Spine 和版本转换器（`third_party/spine_converter`），`build.py` 打包，`make_icon.py` 由 `docs/fuwamado_icon.png` 生成各处图标；`wasm_native.py`、`wasm.py`、`web_fonts.py` 生成浏览器版
 - `scripts/tests`：先调用 `isolation.isolate()`，不得碰真实数据目录
 
@@ -28,6 +28,9 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - 播放器跨渲染保留在 `ViewerStore`。它和它的面板必须放在 `controls` 列表里：Flet 1.1.4 对 `content`
   这类单值字段中保留的同一控件不更新父引用，旧父控件回收后播放器会报 “Control must be added to the page first”。
 - flet-anim 0.8.0 的 `close_desktop` 不认识 `page.render` 的根组件，`Shell.close` 先换成空列表。
+- 隐藏预览页的面板用 `visible=False`，不要从树中拿掉：播放器换了位置就会重启进程。
+- 被别的窗口完全遮住的窗口不绘制，播放器便等不到第一帧：用真窗口测试时逐个运行。
+- 隐藏的 ArtMesh、插槽写不进导出的模型：编辑后的预览经 `doc.unsaved_look()` / `dress()` 交给播放器。
 - 播放器创建后不能改渲染尺寸；舞台变大时用 `scale` 放大（`Stage.stretch`），重新打开才按新尺寸渲染。
 - 每个播放器是一个独立进程；离开预览页即结束，返回时恢复。
 - Live2D 许可必须由用户本人接受，任何脚本不得代为接受；打包不得包含 Live2D 文件。

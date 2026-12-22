@@ -144,6 +144,17 @@ class Live2DDocument:
         return Path(self.session.save_copy(target, include_projects=False, include_skins=False,
                                            include_editor_metadata=False, mark_saved=False)["model_path"])
 
+    def unsaved_look(self) -> tuple:
+        """What the file cannot hold: the opacity of ArtMeshes and parts. For ``dress``."""
+        return tuple(sorted(self.session.drawable_opacity_multipliers().items())), tuple(sorted(self.session.part_overrides.items()))
+
+    @staticmethod
+    def dress(player: EditorLive2D, look: tuple) -> None:
+        drawables, parts = look
+        player.set_drawables(dict(drawables))
+        for part, value in parts:
+            player.set_part_opacity(part, value)
+
     def shortcut(self, action: str) -> None:
         """Single keys that mean something only for Live2D."""
         state = self.state

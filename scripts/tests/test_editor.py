@@ -106,6 +106,18 @@ class Live2DEditorTest(PageCase):
             store.undo()
         self.assertFalse(store.state.dirty)
 
+    async def test_what_the_preview_is_told(self):
+        """Hidden ArtMeshes are not in the exported file: they count as a change and are handed to the player."""
+        self.assertIsNone(self.store.edit_state())
+        first = self.doc.drawables[0]["id"]
+        self.store.edit(self.doc.session.set_drawable_visibility, [first], False)
+        _signature, look = self.store.edit_state()
+        player = Player()
+        self.doc.dress(player, look)
+        self.assertEqual(player.sent["set_drawables"], ({first: 0.0},))
+        self.doc.undo()
+        self.assertIsNone(self.store.edit_state())
+
     async def test_animations(self):
         store = self.store
         count = len(self.doc.animations())
