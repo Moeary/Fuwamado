@@ -78,6 +78,11 @@ def player_layer(store) -> ft.Control:
     return ft.Stack([store.player], expand=True, alignment=ft.Alignment.CENTER, scale=store.state.stretch)
 
 
+def player_layers(store) -> list[ft.Control]:
+    """Like ``player_layer`` for the editor's two places for a player."""
+    return [ft.Stack([p] if p is not None else [], expand=True, alignment=ft.Alignment.CENTER, scale=store.stretch_of(p)) for p in store.players]
+
+
 def zoom_buttons(store, *, disabled: bool = False) -> list[ft.Control]:
     def button(icon, tip: str, action) -> ft.Control:
         return ft.IconButton(icon=icon, tooltip=tip, disabled=disabled, on_click=lambda _e: action())

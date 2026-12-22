@@ -156,7 +156,7 @@ def _Comparison(report: dict):
     views = report["views"]
     # The pose says the most; it is last when it could be drawn.
     index, set_index = ft.use_state(len(views) - 1 if views and views[-1]["label"] == "pose" else 0)
-    mode, set_mode = ft.use_state(SIDE)
+    mode, set_mode = ft.use_state(SLIDE)
     cut, set_cut = ft.use_state(0.5)
     size, set_size = ft.use_state((0.0, 0.0))
     if not views:
@@ -167,11 +167,12 @@ def _Comparison(report: dict):
     def picture(name: str) -> ft.Control:
         return ft.Image(src=pictures.source(view[name]), fit=ft.BoxFit.CONTAIN, left=0, top=0, right=0, bottom=0, gapless_playback=True)
 
-    def pane(label: str, layers: list[ft.Control], **more) -> ft.Control:
+    def pane(label: str, layers: list[ft.Control], still: bool = False, **more) -> ft.Control:
+        inside: ft.Control = ft.Stack(expand=True, controls=layers, **more)
         return ft.Column(expand=True, spacing=Space.XS, controls=[
             note(shell, label),
-            ft.Container(expand=True, border_radius=Radius.CONTROL, clip_behavior=ft.ClipBehavior.HARD_EDGE, **backdrop(shell, "checker"), content=ft.InteractiveViewer(
-                expand=True, max_scale=16, content=ft.Stack(expand=True, controls=layers, **more)))])
+            ft.Container(expand=True, border_radius=Radius.CONTROL, clip_behavior=ft.ClipBehavior.HARD_EDGE, **backdrop(shell, "checker"), content=inside if still else ft.InteractiveViewer(
+                expand=True, max_scale=16, content=inside))])
 
     before, after = tr("Before", "改前", "変更前"), tr("After", "改后", "変更後")
     if mode == SIDE:
@@ -180,22 +181,27 @@ def _Comparison(report: dict):
         body = [pane(tr("Changed pixels are marked", "变化像素以高亮标出", "変更された画素"), [picture("after"), picture("highlight")])]
     else:
         width = size[0]
-        body = [pane(f"{before} | {after}", [picture("after"), ft.Container(
+        def cut_at(event) -> None:
+            if width:
+                set_cut(max(0.0, min(1.0, event.local_position.x / width)))
+
+        body = [pane(tr("Drag across the picture: before on the left, after on the right", "在画面上拖动分割线：左为改前，右为改后",
+                        "ドラッグで境界を移動（左：変更前、右：変更後）"), [picture("after"), ft.Container(
             left=0, top=0, bottom=0, width=max(1.0, width * cut), clip_behavior=ft.ClipBehavior.HARD_EDGE, **backdrop(shell, "checker"),
             border=ft.Border.only(right=ft.BorderSide(2, palette.primary)),
-            content=ft.Stack(controls=[ft.Image(src=pictures.source(view["before"]), fit=ft.BoxFit.CONTAIN, left=0, top=0, width=width, height=size[1])]))],
+            content=ft.Stack(controls=[ft.Image(src=pictures.source(view["before"]), fit=ft.BoxFit.CONTAIN, left=0, top=0, width=width, height=size[1])])),
+            ft.GestureDetector(left=0, top=0, right=0, bottom=0, mouse_cursor=ft.MouseCursor.RESIZE_LEFT_RIGHT, drag_interval=16,
+                               on_pan_start=cut_at, on_pan_update=cut_at, on_tap_down=cut_at)], still=True,
             on_size_change=lambda e: set_size((e.width, e.height)))]
     names = {i: tr("Pose", "人物姿态", "ポーズ") if v["label"] == "pose" else v["label"] for i, v in enumerate(views)}
     changed = view["changed_pixels"]
     parts: list[ft.Control] = [
         ft.Row(wrap=True, controls=[
-            choice(mode, {SIDE: tr("Side by side", "左右对比", "並べる"), SLIDE: tr("Slide", "滑动对比", "スライド"),
+            choice(mode, {SLIDE: tr("Slide", "拖动对比", "スライド"), SIDE: tr("Side by side", "左右对比", "並べる"),
                           MARKED: tr("Changes", "差异高亮", "差分")}, set_mode),
             ft.Dropdown(value=str(index), dense=True, options=[ft.DropdownOption(key=str(i), text=n) for i, n in names.items()],
                         on_select=lambda e: set_index(int(e.control.value)))]),
         ft.Row(expand=True, spacing=Space.SM, controls=body)]
-    if mode == SLIDE:
-        parts.append(ft.Slider(min=0, max=1, value=cut, on_change=lambda e: set_cut(e.control.value)))
     text = tr(f"{changed} of {view['total_pixels']} pixels changed ({changed / view['total_pixels']:.2%})",
               f"变化 {changed} / {view['total_pixels']} 像素（{changed / view['total_pixels']:.2%}）",
               f"{view['total_pixels']} 画素中 {changed} 画素が変更（{changed / view['total_pixels']:.2%}）")

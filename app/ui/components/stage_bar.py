@@ -7,6 +7,7 @@ from ...core.models import IMAGE
 from ...i18n import tr
 from ...presentation.library_view import kind_label
 from .. import routes
+from ..stores.tasks import MOTION, PARTS, TASKS, TEXTURES
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Size, Space
 from .form import badge
@@ -24,6 +25,13 @@ def mode_switch(shell, *, disabled: bool = False) -> ft.Control:
         selected=[now], show_selected_icon=False, disabled=disabled, on_change=go,
         tooltip=tr("Changes are made to a copy; your files stay as they are", "修改在副本上进行，不改动原文件", "変更はコピーに対して行われます"),
         segments=[ft.Segment(value=LOOK, label=tr("Look", "看", "見る")), ft.Segment(value=CHANGE, label=tr("Change", "改", "編集"))])
+
+
+def task_switch(shell) -> ft.Control:
+    store = shell.editor
+    names = {MOTION: tr("Animate", "做动作", "動き"), TEXTURES: tr("Paint", "改贴图", "テクスチャ"), PARTS: tr("Parts", "调部件", "パーツ")}
+    return ft.SegmentedButton(selected=[store.state.task], show_selected_icon=False, on_change=lambda e: store.set_task(next(iter(e.control.selected))),
+                              segments=[ft.Segment(value=task, label=names[task]) for task in TASKS])
 
 
 def stage_bar(shell, state, *, marks: list[ft.Control], detail: ft.Control | None, right: list[ft.Control], visible: bool = True) -> ft.Control:

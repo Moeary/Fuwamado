@@ -9,20 +9,19 @@ import flet as ft
 from ...i18n import tr
 from ...presentation import skeleton
 from ..components.form import note, number_input, text_input
+from ..components.stage_bar import task_switch
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
 from ..stores.editor_spine import (
-    ATLAS,
     BONE,
     REGION,
     ROTATE,
     SETUP_FIELDS,
     SLOT,
-    SLOTS,
-    STRUCTURE,
     TRANSLATE,
     channel_label,
 )
+from ..stores.tasks import MOTION, PARTS, TEXTURES
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Size, Space
 from .editor_live2d import _button, _hint
@@ -119,7 +118,7 @@ def _List(rows: list[ft.Control], selected: int | None, reveal: int):
 
 
 def _list(state, rows: list[ft.Control], selected: int | None) -> ft.Control:
-    return ft.Row(expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[_List(rows, selected, state.reveal, key=state.tab)])
+    return ft.Row(expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[_List(rows, selected, state.reveal, key=use_shell().editor.state.task)])
 
 
 def _index(items, wanted) -> int | None:
@@ -214,7 +213,8 @@ def _slot_details(shell, doc, state) -> list[ft.Control]:
             _button(shell, AppIcon.ADD_KEY, _hint(tr("Key it here", "在当前时间为附件打关键帧", "ここにキーを追加"), "key_slot"), doc.key_slot, disabled=not animated),
             _button(shell, AppIcon.UP, _hint(tr("Further to the front", "前移一层", "前面へ"), "raise_slot"), lambda: doc.move_slot(1)),
             _button(shell, AppIcon.DOWN, _hint(tr("Further to the back", "后移一层", "背面へ"), "lower_slot"), lambda: doc.move_slot(-1))]),
-        note(shell, tr("Changes are keyed at the playhead.", "改动会记录为当前时间的关键帧。", "変更は再生位置のキーになります。") if animated else
+        note(shell, tr(f"Changes are keyed in {store.state.animation} at {store.time:.2f} s.", f"改动会记录为「{store.state.animation}」{store.time:.2f} 秒处的关键帧。",
+                       f"変更は「{store.state.animation}」の {store.time:.2f} 秒のキーになります。") if animated else
              tr("Changes the setup pose.", "改动写入初始姿态。", "セットアップポーズを変更します。"))]
     if animated and keys:
         def chip(key: dict) -> ft.Control:
@@ -285,6 +285,8 @@ def _atlas(shell, state) -> list[ft.Control]:
             ft.Container(width=Space.XS)])
 
     parts: list[ft.Control] = [
+        note(shell, tr("Click the model or its atlas; the other shows the same part.", "点击模型或图集，另一边会标出同一部件。",
+                       "モデルかアトラスをクリックすると、もう一方に同じ部分が示されます。")),
         text_input(shell, tr("Search regions", "搜索图集部件", "領域を検索"), state.atlas_search, key="regions",
                    on_change=lambda t: setattr(state, "atlas_search", t), prefix_icon=AppIcon.SEARCH),
         _visibility(shell, state),
@@ -317,11 +319,8 @@ def _Panel(doc):
     ft.use_state(store.state)
     if store.doc is not doc:  # just closed; the page is about to take this panel out
         return ft.Container()
-    tabs = [(STRUCTURE, tr("Structure", "结构", "構造")), (SLOTS, tr("Slots", "插槽", "スロット")), (ATLAS, tr("Atlas", "图集", "アトラス"))]
-    body = {STRUCTURE: _structure, SLOTS: _slots, ATLAS: _atlas}[state.tab](shell, state)
-    parts: list[ft.Control] = [ft.SegmentedButton(
-        selected=[state.tab], show_selected_icon=False, on_change=lambda e: doc.set_tab(next(iter(e.control.selected))),
-        segments=[ft.Segment(value=v, label=label) for v, label in tabs])]
+    body = {MOTION: _structure, TEXTURES: _atlas, PARTS: _slots}[store.state.task](shell, state)
+    parts: list[ft.Control] = [task_switch(shell)]
     if state.converted:
         parts.append(note(shell, tr(f"A copy converted from Spine {state.converted} to 3.8; check its motion.",
                                     f"由 Spine {state.converted} 转换为 3.8 的副本，请留意动作是否一致。",

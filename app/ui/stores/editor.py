@@ -26,17 +26,22 @@ from ...core.sources import Source, SourceError, open_source
 from ...i18n import tr
 from ...paths import app_data_dir
 from ...presentation import curves, playback
+from ...presentation.viewport import Viewport
 from ...studio.editor_recovery import RecoveryStore, capture_recovery
 from ..components.curve_editor import CurveEditor, Track
 from ..components.kept import KeptText, refresh
 from .jobs import REFUSED, Jobs, free_path
 from .stage import StageStore, runtime_message
+from .tasks import MOTION
 
 _log = logging.getLogger(__name__)
 
 EMPTY, LOADING, READY, FAILED = "empty", "loading", "ready", "failed"
 FRAME = 1 / 30  # seconds between the poses the editor sends while it plays
 TICK = 1.0  # seconds between looks at changed files and the recovery interval
+
+REFIT_QUIET = 0.3  # seconds the stage keeps its size before the picture is made to fit
+FITTED = Viewport()
 
 
 @ft.observable
@@ -66,6 +71,7 @@ class EditorState:
     key: int | None = None  # the selected keyframe of the track
     busy: str = ""  # a background task's name
     progress: float | None = None
+    task: str = MOTION
     zoom: int = 100
     stretch: float = 1.0
     backdrop: str = "theme"
@@ -90,6 +96,9 @@ class EditorStore(Jobs, StageStore):
         self._source: Source | None = None
         self._ticker: asyncio.Task | None = None
         self._dragging = False
+        # The player and, while a new one of another size starts, the one before it: each keeps its place in the page.
+        self.players: list[anim.Spine | anim.Live2D | None] = [None, None]
+        self._refit_job = 0
         self._play_task: asyncio.Task | None = None
 
     # ── opening and closing ──────────────────────────────────────────────────
@@ -163,12 +172,37 @@ class EditorStore(Jobs, StageStore):
         if self._ticker is None:
             self._ticker = asyncio.create_task(self._tick())
 
-    def _make_player(self, generation: int) -> None:
+    def stage_resized(self, width: float, height: float) -> None:
+        super().stage_resized(width, height)
+        if self.state.phase == READY and self.stage is not None and self.stage.misfit:
+            self._refit_job += 1
+            self.shell.page.run_task(self._refit, self._refit_job)
+
+    async def _refit(self, job: int) -> None:
+        """A player cannot change its size, so another one takes over once the stage keeps its new size."""
+        await asyncio.sleep(REFIT_QUIET)
+        if job != self._refit_job or self.state.phase != READY or not self.stage.misfit:
+            return
+        if None not in self.players:  # the last change is still being made
+            self.shell.page.run_task(self._refit, job)
+            return
+        self._make_player(self._generation, self.view)
+
+    def set_task(self, task: str) -> None:
+        if task != self.state.task:
+            if self.doc is not None:
+                self.pause()
+            self.state.task = task
+            if self.doc is not None:
+                self.doc.task_changed()
+
+    def _make_player(self, generation: int, view: Viewport = FITTED) -> None:
         self.player = self.doc.make_player(
             **self._picture_options(), fps=app_config.get("render_fps"), alignment=ft.Alignment.CENTER,
             on_ready=lambda e: self._ready(e, generation), on_error=lambda e: self._failed(e, generation))
-        self.view = type(self.view)()
-        self.state.zoom = 100
+        free = self.players.index(None)
+        self.players[free] = self.player
+        self._show(view)
         self.state.player += 1
         self._stretch()
 
@@ -176,6 +210,9 @@ class EditorStore(Jobs, StageStore):
         if generation != self._generation or event.control is not self.player:
             return
         self.doc.player_ready(event.data)
+        if None not in self.players:
+            self.players = [p if p is self.player else None for p in self.players]
+            self.state.player += 1
         self.state.phase = READY
         self.show_pose()
 
@@ -194,6 +231,7 @@ class EditorStore(Jobs, StageStore):
         self._cancel = True
         doc, source, player = self.doc, self._source, self.player
         self.doc = self._source = self.player = None
+        self.players = [None, None]
         self.state.phase = EMPTY
         if player is not None:
             self.state.player += 1  # the page takes the player out, which ends its renderer

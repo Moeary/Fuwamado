@@ -1,6 +1,8 @@
 """The editor on the official samples: its stores are real, only the player is a stand-in."""
 import asyncio
+import os
 import shutil
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,11 +18,13 @@ from pages import PageCase
 
 from app.i18n import tr
 from app.spine import EditorSpine
+from app.studio.psd_tasks import COMPONENTS
 from app.ui import routes
 from app.ui.components.curve_editor import CurveEditor, Track
+from app.ui.stores.appearance import DONE, PAINT, WRITE_BACK, PsdExport
 from app.ui.stores.editor import READY
-from app.ui.stores.editor_live2d import LOOK, PARTS
-from app.ui.stores.editor_spine import ATLAS, BONE, REGION, SETUP, SLOT, TRANSLATE
+from app.ui.stores.editor_spine import BONE, REGION, SETUP, SLOT, TRANSLATE
+from app.ui.stores.tasks import PARTS, TEXTURES
 
 MODELS = Path(__file__).resolve().parents[2] / ".models"
 SPINEBOY = MODELS / "spine/3.8/spineboy/spineboy-pro.json"
@@ -134,7 +138,7 @@ class Live2DEditorTest(PageCase):
 
     async def test_selection(self):
         store, doc = self.store, self.doc
-        doc.set_tab(PARTS)
+        self.store.set_task(PARTS)
         doc.set_tool("pick")
         store.tapped(200, 250)
         self.assertEqual(len(doc.state.selection), 1)
@@ -163,21 +167,67 @@ class Live2DEditorTest(PageCase):
         arms = {d["id"]: d["opacity"] for d in doc.mesh()["drawables"] if d["parent_part_id"] == "PartArmA"}
         self.assertEqual(set(arms.values()), {0.0})
 
+    async def test_texture_beside_the_model(self):
+        doc, store = self.doc, self.store
+        store.set_task(TEXTURES)
+        drawable = next(d for d in doc.drawables if d["texture_index"] == 1)
+        a, b, c = (drawable["uvs"][i] for i in drawable["indices"][:3])
+        doc.show_page(1)
+        doc.click_sheet(sum(p[0] for p in (a, b, c)) / 3, 1 - sum(p[1] for p in (a, b, c)) / 3)
+        self.assertEqual(len(doc.state.selection), 1)
+        self.assertEqual((doc.sheet().page, len(doc.sheet().chosen) > 0), (1, True))
+        doc.click_sheet(0.999, 0.999)
+        self.assertEqual(doc.state.selection, ())
+        self.assertEqual(doc.look.progress()[0], 1)
+
+    async def test_way_through_a_psd(self):
+        """Export, paint, write back, compare: every step is drawn."""
+        doc, store = self.doc, self.store
+        store.set_task(TEXTURES)
+        doc.select([d["id"] for d in doc.drawables if d["texture_index"] == 1][:2])
+        self.assertIn(tr("Export a PSD", "导出分层 PSD", ""), await self.texts())
+        psd = await doc.look.export_psd(PsdExport("arm", mode=COMPONENTS, selected=True))
+        self.assertEqual(doc.look.progress()[:1], (PAINT,))
+        self.assertTrue(any(tr("not changed yet", "尚未修改", "") in t for t in await self.texts()))
+        doc.watch()
+        os.utime(psd, (time.time() + 5, time.time() + 5))  # as if a painting program had saved it
+        doc.watch()
+        self.assertEqual(doc.look.progress()[0], WRITE_BACK)
+        self.assertTrue(any(tr("changes saved", "已保存修改", "") in t for t in await self.texts()))
+        os.utime(psd)
+        outcome = await doc.look.write_back([psd], "painted")
+        step, _psd, version = doc.look.progress()
+        self.assertEqual((step, version.token), (DONE, outcome.token))
+        self.assertTrue(any("painted" in t for t in await self.texts()))
+
+    async def test_another_player_when_the_stage_changes(self):
+        """The old one stays until the new one shows, and keeps its place in the page."""
+        store = self.store
+        old = store.player
+        with patch("app.ui.stores.editor_live2d.EditorLive2D", lambda *a, **k: Player(k["width"], k["height"])), \
+                patch("app.ui.stores.editor.REFIT_QUIET", 0.01):
+            store.stage_resized(400, 700)
+            await asyncio.sleep(0.05)
+        self.assertEqual((store.players[0], store.player.height), (old, 700))
+        store._ready(SimpleNamespace(control=store.player, data={"expressions": []}), store._generation)
+        self.assertEqual(store.players, [None, store.player])
+
     async def test_skins(self):
         doc, look = self.doc, self.doc.look
-        doc.set_tab(LOOK)
+        self.store.set_task(TEXTURES)
         doc.select([next(d["id"] for d in doc.drawables if d["texture_index"] == 1)])
         self.assertEqual(look.texture, 1)
-        before = look.picture()
+        before = doc.sheet_data()[1]
+        self.assertTrue(doc.sheet().chosen)
         look.replace_texture(HIYORI.parent / "Hiyori.2048/texture_00.png")
-        self.assertNotEqual(look.picture(), before)
+        self.assertNotEqual(doc.sheet_data()[1], before)
         self.assertEqual(self.store.player.sent["replace_texture"][0], 1)
         self.assertTrue(look.capture("Odd"))
         found = await look.inspect(HIYORI)
         self.assertTrue(found["automatic_mapping"])
         self.assertTrue(look.import_skin(HIYORI, "Again", None))
         self.assertEqual([s["name"] for s in look.skins()], [tr("Original", "原始", ""), "Odd", "Again"])
-        self.assertEqual(look.picture(), before)
+        self.assertEqual(doc.sheet_data()[1], before)
         look.apply(look.skins()[1]["id"])
         look.rename(look.skins()[1]["id"], "Stranger")
         self.assertIn("Stranger", await self.texts())
@@ -304,9 +354,18 @@ class SpineEditorTest(PageCase):
         doc.set_setup("x", 50.0)
         self.assertEqual(doc.session.bone("head")["x"], 50.0)
         region = doc.region_of("goggles")
-        doc.set_tab(ATLAS)
+        self.store.set_task(TEXTURES)
         doc.select(REGION, doc.region_key(region))
         self.assertEqual((region["name"], doc.targets()), ("goggles", ["goggles"]))
+        sheet = doc.sheet()
+        (left, top), _b, (right, bottom), _d = sheet.chosen[0]
+        doc.select(BONE, "head")
+        doc.click_sheet((left + right) / 2, (top + bottom) / 2)
+        self.assertEqual((doc.state.kind, doc.targets()), (REGION, ["goggles"]))
+        store.set_task(PARTS)
+        self.assertEqual((doc.state.kind, doc.state.name), (SLOT, "goggles"))
+        store.set_task(TEXTURES)
+        self.assertEqual(doc.region()["name"], "goggles")
         picture = Path(self.doc.session.workspace) / "new.png"
         doc.region_image(region).transpose(0).save(picture)
         self.player.sent.clear()

@@ -18,6 +18,7 @@ from ...core import animation_render
 from ...i18n import tr
 from ...live2d import EditorLive2D
 from ...presentation import curves
+from ...presentation.sheet import Cycle, Sheet, mesh_lines, meshes_at
 from ...studio.live2d_editor_session import Live2DEditorSession
 from ...studio.live2d_pose import pose_groups, posed_parts
 from ...studio.live2d_selection import SelectionScene, combine_selection
@@ -27,10 +28,10 @@ from ..components.box_overlay import BoxOverlay
 from ..components.curve_editor import Track
 from ..components.parameter_list import ParameterList
 from .appearance import Appearance
+from .tasks import MOTION, PARTS, TASKS
 
 _log = logging.getLogger(__name__)
 
-PARAMETERS, PARTS, LOOK = "parameters", "parts", "look"
 MOVE, PICK, BOX = "move", "pick", "box"
 SHORTCUT_TABS = ("tab_1", "tab_2", "tab_3")
 VALUES_EVERY = 0.15  # seconds between two updates of the parameter list while playing
@@ -54,7 +55,6 @@ class Dynamics:
 @ft.observable
 @dataclass
 class Live2DState:
-    tab: str = PARAMETERS
     parameter: str = ""
     search: str = ""
     only_keyed: bool = False
@@ -90,7 +90,8 @@ class Live2DDocument:
         self._groups = pose_groups(self.session.root, self.session.original_document)
         self._parts: dict[str, float] = {}
         self._hidden_before: tuple[str, ...] = ()
-        self._last_pick: tuple[tuple[float, float], int] = ((-1.0, -1.0), 0)
+        self._clicks, self._sheet_clicks = Cycle(6), Cycle(0.01)
+        self._sheet: tuple = ((), None)
         self._sharing_job = 0
         self._stamps = [_stamp(p) for p in self.session.texture_paths]
         self._shown_textures = list(self.session._texture_data)
@@ -166,8 +167,8 @@ class Live2DDocument:
             "redo_selection": self.redo_selection, "shared": self.toggle_shared,
         }
         if action in SHORTCUT_TABS:
-            self.set_tab((PARAMETERS, PARTS, LOOK)[SHORTCUT_TABS.index(action)])
-        elif action in known and (state.tab == PARTS or action.startswith("tool_")):
+            self.store.set_task(TASKS[SHORTCUT_TABS.index(action)])
+        elif action in known and (self.store.state.task != MOTION or action.startswith("tool_")):
             known[action]()
 
     def animations(self) -> dict[str, str]:
@@ -240,6 +241,8 @@ class Live2DDocument:
 
     def player_ready(self, info: dict) -> None:
         self.state.expressions = tuple(info.get("expressions") or ())
+        if self.state.dynamics.expression:  # a player of another size took over
+            self.player.set_expression(self.state.dynamics.expression)
         self._show_outlines()
         self._run_player()
 
@@ -291,15 +294,13 @@ class Live2DDocument:
         if self.player is None:
             return
         state = self.state
-        if state.tab in (PARTS, LOOK):
+        if self.store.state.task != MOTION:
             self.player.set_outlines(state.selection, state.sharing or ())
         else:
-            self.player.set_outlines([state.picked] if state.picked and state.tab == PARAMETERS else [])
+            self.player.set_outlines([state.picked] if state.picked else [])
 
-    def set_tab(self, tab: str) -> None:
-        self.state.tab = tab
-        if tab != PARTS and self.state.tool == BOX:
-            self.state.tool = PICK
+    def task_changed(self) -> None:
+        self.state.tool = MOVE if self.store.state.task == MOTION else PICK
         self._show_outlines()
 
     # ── parameters ───────────────────────────────────────────────────────────
@@ -462,10 +463,11 @@ class Live2DDocument:
 
     def click(self, px: float, py: float) -> None:
         state = self.state
-        if self.store.stage is None or (state.tab == PARTS and state.tool == MOVE):
+        picking = self.store.state.task != MOTION
+        if self.store.stage is None or (picking and state.tool == MOVE):
             return
         found = self.scene().hit_point(self.canvas_point(px, py))
-        if state.tab != PARTS:
+        if not picking:
             self.store.pause()
             self.find_parameters(found)
             return
@@ -473,11 +475,10 @@ class Live2DDocument:
             if not state.adding:
                 self.select(())
             return
-        # A second click on the same spot takes the ArtMesh below.
-        (x, y), depth = self._last_pick
-        depth = (depth + 1) % len(found) if abs(x - px) + abs(y - py) < 6 else 0
-        self._last_pick = ((px, py), depth)
-        self.select(combine_selection(state.selection, [found[depth]], "toggle" if state.adding else "replace"))
+        self._pick(self._clicks.pick((px, py), found))
+
+    def _pick(self, identifier: str) -> None:
+        self.select(combine_selection(self.state.selection, [identifier], "toggle" if self.state.adding else "replace"))
 
     def box(self, start: tuple[float, float], end: tuple[float, float]) -> None:
         (x0, y0), (x1, y1) = self.canvas_point(*start), self.canvas_point(*end)
@@ -493,8 +494,9 @@ class Live2DDocument:
 
     def set_tool(self, tool: str) -> None:
         self.state.tool = tool
-        if tool != MOVE and self.state.tab != PARTS:
-            self.set_tab(PARTS)
+        if tool != MOVE and self.store.state.task == MOTION:
+            self.store.set_task(PARTS)
+            self.state.tool = tool
 
     def hidden(self) -> tuple[str, ...]:
         return tuple(i for i, shown in self.session.drawable_visibility_overrides.items() if not shown)
@@ -567,6 +569,36 @@ class Live2DDocument:
     def include_shared(self) -> None:
         self.select((*self.state.selection, *(self.state.sharing or ())))
 
+    # ── the texture beside the model ─────────────────────────────────────────
+
+    def sheet(self) -> Sheet:
+        index, sizes = self.look.texture, self.session.texture_sizes
+        key = index, self.state.selection, self.state.sharing, self.store.state.revision
+        if self._sheet[0] != key:
+            def lines(identifiers) -> tuple:
+                wanted = set(identifiers)
+                return tuple(line for d in self.drawables if d["id"] in wanted and d["texture_index"] == index for line in mesh_lines(d))
+
+            self._sheet = key, Sheet(tuple(f"#{i}" for i in range(len(sizes))), index, *sizes[index],
+                                     lines(self.state.selection), lines(self.state.sharing or ()))
+        return self._sheet[1]
+
+    def sheet_data(self) -> tuple[object, bytes]:
+        data = self.session._texture_data[self.look.texture]
+        return (self.look.texture, id(data)), data
+
+    def show_page(self, index: int) -> None:
+        self.look.state.texture = index
+        self.state.view += 1
+
+    def click_sheet(self, x: float, y: float) -> None:
+        index = self.look.texture
+        found = meshes_at(x, y, (d for d in self.drawables if d["texture_index"] == index))
+        if found:
+            self._pick(self._sheet_clicks.pick((x, y), found))
+        elif not self.state.adding:
+            self.select(())
+
     # ── textures ─────────────────────────────────────────────────────────────
 
     def _show_textures(self) -> None:
@@ -580,7 +612,8 @@ class Live2DDocument:
                 self._stamps[index] = _stamp(self.session.texture_paths[index])
 
     def watch(self) -> None:
-        """Take over textures that a painting program saved into the working copy."""
+        """Take over textures that a painting program saved into the working copy, and notice edited PSDs."""
+        self.look.watch()
         for index, path in enumerate(self.session.texture_paths):
             stamp = _stamp(path)
             if stamp == self._stamps[index]:

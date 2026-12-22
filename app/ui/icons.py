@@ -43,6 +43,7 @@ class StateIcon:
 
 
 class AppIcon:
+    DONE = _I.CHECK_ROUNDED
     UNDO = _I.UNDO_ROUNDED
     REDO = _I.REDO_ROUNDED
     EDIT = _I.EDIT_OUTLINED

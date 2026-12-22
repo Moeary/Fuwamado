@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import shutil
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import flet as ft
-from PIL import Image, ImageDraw
 
 from ...bootstrap import temp_dir
 from ...i18n import tr
@@ -19,7 +18,21 @@ from ...studio.live2dviewer_mod_project import read_artmesh_areas
 from ..services import desktop
 
 ORIGINAL = "original"
-THUMBNAIL = 640  # px of the atlas picture's longer side
+EXPORT, PAINT, WRITE_BACK, DONE = 1, 2, 3, 4
+
+
+def _stamp(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _seconds(text: str) -> float:
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -47,7 +60,8 @@ class Appearance:
         self.store = doc.store
         self.session = doc.session
         self.state = LookState()
-        self._pictures: dict[tuple, bytes] = {}
+        self._exported: dict[Path, int] = {}  # when a PSD was written here, to tell the user's own saving from it
+        self._seen: dict[Path, int] = {}
 
     def _changed(self) -> None:
         self.state.view += 1
@@ -102,30 +116,6 @@ class Appearance:
     def texture_path(self) -> Path:
         return self.session.texture_paths[self.texture]
 
-    def picture(self) -> bytes:
-        """The chosen texture made small, with the selected ArtMeshes outlined."""
-        index = self.texture
-        data = self.session._texture_data[index]
-        chosen = self.doc.state.selection
-        key = (index, id(data), chosen)
-        if key not in self._pictures:
-            with Image.open(io.BytesIO(data)) as image:
-                width, height = image.size
-                small = image.convert("RGBA")
-            small.thumbnail((THUMBNAIL, THUMBNAIL))
-            painter = ImageDraw.Draw(small)
-            wanted = set(chosen)
-            for drawable in self.doc.drawables:
-                if drawable["id"] in wanted and drawable["texture_index"] == index:
-                    points = [(u * small.width, (1 - v) * small.height) for u, v in drawable["uvs"]]
-                    corners = drawable["indices"]
-                    for at in range(0, len(corners) - 2, 3):
-                        painter.polygon([points[i] for i in corners[at:at + 3]], outline=(255, 60, 130, 255))
-            out = io.BytesIO()
-            small.save(out, "PNG")
-            self._pictures = {key: out.getvalue()}
-        return self._pictures[key]
-
     def replace_texture(self, source: Path) -> bool:
         return self.store.edit(self.session.replace_texture, self.texture, source)
 
@@ -147,6 +137,37 @@ class Appearance:
 
     def versions(self) -> list[psd_tasks.Version]:
         return psd_tasks.versions(self.project)
+
+    def _painted(self, psd: psd_tasks.PsdFile) -> int:
+        """When the user saved the PSD, 0 for one that is still as it was exported."""
+        stamp = _stamp(psd.path)
+        if psd.path in self._exported:
+            return stamp if stamp != self._exported[psd.path] else 0
+        created = _seconds(psd.created) * 10**9
+        return stamp if stamp > created + 2 * 10**9 else 0
+
+    def progress(self) -> tuple[int, psd_tasks.PsdFile | None, psd_tasks.Version | None]:
+        """How far the way through a PSD is: export (1), paint (2), write back (3), done (4), and with which."""
+        files = self.psds()
+        if not files:
+            return EXPORT, None, None
+        psd = max(files, key=lambda f: _stamp(f.path))
+        painted = self._painted(psd)
+        if not painted:
+            return PAINT, psd, None
+        version = next((v for v in self.versions() if psd.path.name in v.sources and _seconds(v.created) * 10**9 >= painted - 10**9), None)
+        return (WRITE_BACK if version is None else DONE), psd, version
+
+    def watch(self) -> None:
+        """Called regularly: tell when a painting program saved a PSD."""
+        stamps = {f.path: _stamp(f.path) for f in self.psds()}
+        saved = [p for p, stamp in stamps.items() if self._seen.get(p, stamp) != stamp and self._exported.get(p) != stamp]
+        self._seen = stamps
+        if saved:
+            self.state.view += 1
+            self.store.shell.notify("info", tr("The PSD was saved", "PSD 已保存", "PSD が保存されました"),
+                                    tr("Write it back to see it on the model.", "回写后即可在模型上看到。", "書き戻すとモデルに反映されます。"),
+                                    tr("Write back", "回写", "書き戻す"), lambda: self.store.shell.editing.look.write_back(saved[0]))
 
     def _skin_context(self) -> dict:
         active = next(s for s in self.skins() if s["id"] == self.session.active_skin_id)
@@ -176,6 +197,7 @@ class Appearance:
                 if lease is not None:
                     lease.close()
         session.bind_psd_project(outcome.project)
+        self._exported[outcome.path] = self._seen[outcome.path] = _stamp(outcome.path)
         self._changed()
         return outcome.path
 

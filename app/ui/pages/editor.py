@@ -11,14 +11,17 @@ from ...presentation import curves, playback
 from ..components.form import badge, hint, note, number_input
 from ..components.page_frame import message
 from ..components.split_handle import SplitHandle
-from ..components.stage import backdrop, backdrop_menu, player_layer, scroll_zoom, zoom_buttons
+from ..components.stage import backdrop, backdrop_menu, player_layers, scroll_zoom, zoom_buttons
 from ..components.stage_bar import stage_bar
+from ..components.texture_view import TextureView
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
 from ..stores.editor import EMPTY, FAILED, LOADING, READY
+from ..stores.tasks import MOTION, TEXTURES
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Size, Space
 from .editor_live2d import live2d_panel, live2d_tools
+from .editor_look import texture_tools
 
 CURVE_HEIGHT = 170
 
@@ -64,7 +67,9 @@ def _bar(shell) -> ft.Control:
             ft.PopupMenuItem(content=tr("Animation…", "动画…", "アニメーション…"), on_click=lambda _e: editing.export_animation()),
             ft.PopupMenuItem(content=tr("Model…", "模型…", "モデル…"), on_click=lambda _e: run(editing.export_model)),
             *([ft.PopupMenuItem(content=tr("ViewerEX click-to-change package…", "ViewerEX 点击换装包…", "ViewerEX 着せ替えパッケージ…"),
-                                on_click=lambda _e: run(editing.look.export_package))] if state.kind == LIVE2D else [])]),
+                                on_click=lambda _e: run(editing.look.export_package)),
+               ft.PopupMenuItem(content=tr("ViewerEX project from several models…", "ViewerEX 换装工程（多个模型）…", "ViewerEX 着せ替えプロジェクト…"),
+                                on_click=lambda _e: shell.tooling.show_mod())] if state.kind == LIVE2D else [])]),
         ft.FilledButton(tr("Save", "保存", "保存"), icon=AppIcon.SAVE, disabled=off, tooltip=hint(
             tr("Save an edited copy", "将编辑后的副本保存到新文件夹", "編集済みコピーを保存"), "save"), on_click=lambda _e: run(editing.save)),
     ]
@@ -79,7 +84,7 @@ def _stage(shell) -> ft.Control:
     state, doc = store.state, store.doc
     layers: list[ft.Control] = []
     if store.player is not None:
-        layers.append(player_layer(store))
+        layers += player_layers(store)
         layers.append(doc.overlay)
     if state.phase == LOADING:
         layers.append(ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=ft.ProgressRing()))
@@ -263,7 +268,13 @@ def EditorPage():
         panel = live2d_panel(shell) if state.kind == LIVE2D else _spine().spine_panel(shell)
     side = ft.Container(width=shown if view.side_panel else None, expand=None if view.side_panel else 2, bgcolor=palette_for(shell.page).surface,
                         padding=ft.Padding.only(left=Space.SM, right=Space.MD, top=Space.MD, bottom=Space.SM), content=panel)
-    work = [_stage(shell), _timeline(shell)]
+    # The player stays in its place: what a task does not need is hidden, and what it adds stands after it.
+    beside = []
+    if state.task == TEXTURES and store.doc is not None and state.phase == READY:
+        tools = texture_tools(shell, store.doc) if state.kind == LIVE2D else []
+        beside = [ft.VerticalDivider(width=1), TextureView(store.doc, tools)]
+    work = [ft.Row(expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[_stage(shell), *beside]),
+            ft.Container(visible=state.task == MOTION, content=_timeline(shell))]
     if view.side_panel:
         middle: ft.Control = ft.Row(expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
             ft.Column(expand=True, spacing=0, controls=work), SplitHandle(drag, lambda: app_config.set("inspector_width", int(dragged.current)), width=Space.SM), side])

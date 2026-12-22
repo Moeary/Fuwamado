@@ -9,9 +9,11 @@ import flet as ft
 from ...i18n import tr
 from ..components.form import hint as _hint
 from ..components.form import note, number_input, text_input
+from ..components.stage_bar import task_switch
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
-from ..stores.editor_live2d import BOX, LOOK, MOVE, PARAMETERS, PARTS, PICK
+from ..stores.editor_live2d import BOX, MOVE, PICK
+from ..stores.tasks import MOTION, PARTS, TEXTURES
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Size, Space
 from .editor_look import look_tab
@@ -45,7 +47,7 @@ def _Tools(doc):
             on_click=lambda _e: doc.set_dynamics(replace(dynamics, expression="")))]
         effects += [ft.PopupMenuItem(content=e, checked=e == dynamics.expression,
                                      on_click=lambda _e, e=e: doc.set_dynamics(replace(dynamics, expression=e))) for e in state.expressions]
-    picking = state.tab == PARTS
+    picking = shell.editor.state.task != MOTION
     return ft.Row(tight=True, spacing=0, controls=[
         _button(shell, AppIcon.MOVE, _hint(tr("Move the view", "移动画面", "表示を移動"), "tool_move"), lambda: doc.set_tool(MOVE), on=state.tool == MOVE),
         _button(shell, AppIcon.PICK, _hint(tr("Select by clicking", "点选部件", "クリックで選択"), "tool_pick"), lambda: doc.set_tool(PICK), on=state.tool == PICK),
@@ -176,6 +178,34 @@ def _group_opacity(shell, doc) -> ft.Control:
                             tile_padding=0, controls=[ft.Container(height=170, content=ft.ListView([row(p) for p in doc.parts], expand=True))])
 
 
+def sharing_notes(shell, doc, state) -> list[ft.Control]:
+    """What painting the selected ArtMeshes would change as well."""
+    if not state.shared or not state.selection:
+        return []
+    if state.sharing is None:
+        return [note(shell, tr("Checking the texture…", "正在检查共享 UV…", "テクスチャを確認中…"))]
+    if not state.sharing:
+        return [note(shell, tr("No other ArtMesh uses these pixels.", "没有与未选部件共享的贴图像素。", "他のメッシュとの共有はありません。"))]
+    return [ft.Row(controls=[
+        ft.Container(expand=True, content=note(shell, tr(
+            f"{len(state.sharing)} others use the same pixels (dashed)", f"另有 {len(state.sharing)} 个部件共享像素（橙色）",
+            f"他に {len(state.sharing)} 個が同じ画素を使用（橙色）"))),
+        ft.TextButton(tr("Add them", "加入选区", "選択に追加"), on_click=lambda _e: doc.include_shared())])]
+
+
+def _texture_task(shell, state) -> list[ft.Control]:
+    doc = shell.editor.doc
+    count = len(state.selection)
+    head = ft.Row(spacing=0, controls=[
+        ft.Container(expand=True, content=note(shell, tr(f"{count} parts selected", f"已选 {count} 个部件", f"{count} 個を選択中") if count else tr(
+            "Click the model or its texture; the other shows the same part.", "点击模型或贴图，另一边会标出同一部件。",
+            "モデルかテクスチャをクリックすると、もう一方に同じ部分が示されます。"))),
+        _button(shell, AppIcon.SHARED, _hint(tr("Find ArtMeshes on the same texture pixels", "共享 UV 检查", "同じ画素を使うメッシュ"), "shared"),
+                doc.toggle_shared, on=state.shared),
+        ft.TextButton(tr("Clear", "清空", "解除"), disabled=not count, on_click=lambda _e: doc.select(()))])
+    return [head, *sharing_notes(shell, doc, state), *look_tab(shell, state)]
+
+
 def _parts(shell, state) -> list[ft.Control]:
     doc = shell.editor.doc
     hidden, chosen, sharing = set(doc.hidden()), set(state.selection), set(state.sharing or ())
@@ -210,17 +240,7 @@ def _parts(shell, state) -> list[ft.Control]:
                     lambda: shell.editing.look.export_psd(selected=True), disabled=nothing),
             ft.TextButton(tr("Clear", "清空", "解除"), disabled=nothing, on_click=lambda _e: doc.select(()))]),
     ]
-    if state.shared and not nothing:
-        if state.sharing is None:
-            parts.append(note(shell, tr("Checking the texture…", "正在检查共享 UV…", "テクスチャを確認中…")))
-        elif not state.sharing:
-            parts.append(note(shell, tr("No other ArtMesh uses these pixels.", "没有与未选部件共享的贴图像素。", "他のメッシュとの共有はありません。")))
-        else:
-            parts.append(ft.Row(controls=[
-                ft.Container(expand=True, content=note(shell, tr(
-                    f"{len(state.sharing)} others use the same pixels (dashed)", f"另有 {len(state.sharing)} 个部件共享像素（橙色虚线）",
-                    f"他に {len(state.sharing)} 個が同じ画素を使用（破線）"))),
-                ft.TextButton(tr("Add them", "加入选区", "選択に追加"), on_click=lambda _e: doc.include_shared())]))
+    parts += sharing_notes(shell, doc, state)
     parts.append(ft.ListView(expand=True, spacing=1, item_extent=33, controls=[_mesh_row(shell, doc, d, hidden, chosen, sharing) for d in shown]))
     if not nothing:
         opacity = doc.opacity(state.selection[0])
@@ -248,13 +268,9 @@ def _Panel(doc):
     ft.use_state(doc.look.state)
     if store.doc is not doc:  # just closed; the page is about to take this panel out
         return ft.Container()
-    tabs = [(PARAMETERS, tr("Parameters", "参数", "パラメータ")), (PARTS, tr("Parts", "部件", "パーツ")),
-            (LOOK, tr("Look", "外观", "外観"))]
-    body = {PARAMETERS: _parameters, PARTS: _parts, LOOK: look_tab}[state.tab](shell, state)
-    return ft.Column(expand=True, spacing=Space.SM, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-        ft.SegmentedButton(selected=[state.tab], show_selected_icon=False, on_change=lambda e: doc.set_tab(next(iter(e.control.selected))),
-                           segments=[ft.Segment(value=v, label=label) for v, label in tabs]),
-        *body])
+    task = store.state.task
+    body = {MOTION: _parameters, TEXTURES: _texture_task, PARTS: _parts}[task](shell, state)
+    return ft.Column(expand=True, spacing=Space.SM, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[task_switch(shell), *body])
 
 
 def live2d_panel(shell) -> ft.Control:

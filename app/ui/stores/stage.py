@@ -85,6 +85,11 @@ class StageStore:
         if stretch != self.state.stretch:
             self.state.stretch = stretch
 
+    def stretch_of(self, player) -> float:
+        if player is None or self._stage_size is None:
+            return 1.0
+        return round(Stage(*self._stage_size, (player.width, player.height)).stretch, 2)
+
     @property
     def stage(self) -> Stage | None:
         if self.player is None or self._stage_size is None:

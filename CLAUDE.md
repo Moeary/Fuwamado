@@ -31,7 +31,9 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - 隐藏预览页的面板用 `visible=False`，不要从树中拿掉：播放器换了位置就会重启进程。
 - 被别的窗口完全遮住的窗口不绘制，播放器便等不到第一帧：用真窗口测试时逐个运行。
 - 隐藏的 ArtMesh、插槽写不进导出的模型：编辑后的预览经 `doc.unsaved_look()` / `dress()` 交给播放器。
-- 播放器创建后不能改渲染尺寸；舞台变大时用 `scale` 放大（`Stage.stretch`），重新打开才按新尺寸渲染。
+- 播放器创建后不能改渲染尺寸：预览在舞台变大时用 `scale` 放大（`Stage.stretch`）；编辑器则另建一个播放器（`EditorStore._refit`），两个播放器各占固定位置（`players`），新的出画面后旧的才退场。
+- 编辑器按任务分面板与布局（`stores/tasks.py`，当前任务在 `EditorState.task`）；贴图视图 `components/texture_view.py` 由 Live2D 与 Spine 共用。
+- 组件渲染时抛出的异常只会让页面停止刷新，不会写日志；改完界面要让测试把每种状态都画一遍。
 - 每个播放器是一个独立进程；离开预览页即结束，返回时恢复。
 - Live2D 许可必须由用户本人接受，任何脚本不得代为接受；打包不得包含 Live2D 文件。
   唯一例外是 `build-wasm --live2d`（试验）：可含桥接库与开源 Framework，绝不含 Core。

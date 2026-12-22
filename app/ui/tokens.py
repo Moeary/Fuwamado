@@ -163,6 +163,7 @@ class Radius:
 PICTURE_GROUNDS = {"white": "#FFFFFF", "black": "#000000", "green": "#00B140"}
 PICTURE_SWATCHES = ("#FFFFFF", "#D5D8DC", "#7F8FA6", "#3B4252", "#000000", "#F8D7DA", "#FCE8C8", "#D8F0D0", "#CFE6FA", "#E3D7F5",
                     "#00B140", "#0047BB")  # offered for a colour of the user's own
+OUTLINE, OUTLINE_SHARED, OUTLINE_EDGE = "#FFD166", "#FF9F43", "#99102433"  # selected parts, as the players draw them
 CHECKER = ("#FFFFFF", "#D5D8DC")  # the usual picture of transparency
 
 

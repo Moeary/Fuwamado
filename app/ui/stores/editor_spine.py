@@ -6,18 +6,22 @@ only held by the player until it is let go.
 """
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import flet as ft
+from PIL import Image
 
 from ...bootstrap import temp_dir
 from ...core import animation_render
 from ...i18n import tr
 from ...presentation import curves, skeleton
+from ...presentation.sheet import Cycle, Sheet, rectangle
 from ...spine import EditorSpine
 from ...studio.editor_session import BONE_FIELDS, SPINE_EDITOR_MANIFEST, SpineEditorSession
 from ...studio.spine_converter import convert_spine
@@ -25,8 +29,8 @@ from ...studio.spine_pose import SpineBone, parent_of, pick_bone, rotate_bone, t
 from ...studio.spine_preview import load_spine_asset, spine_version_family
 from ..components.curve_editor import Track
 from ..components.kept import Kept
+from .tasks import MOTION, TASKS, TEXTURES
 
-STRUCTURE, SLOTS, ATLAS = "structure", "slots", "atlas"
 BONE, SLOT, REGION = skeleton.BONE, skeleton.SLOT, "region"
 ROTATE, TRANSLATE = "rotate", "translate"
 SETUP = "fuwamado:setup"  # an empty animation of the render copy: it shows the setup pose
@@ -48,12 +52,12 @@ class _Nothing(Kept, ft.Container):
 @ft.observable
 @dataclass
 class SpineState:
-    tab: str = STRUCTURE
     kind: str = BONE  # what is selected: BONE, SLOT or REGION
     name: str = ""  # of a region: its atlas and ID as JSON
     channel: str = ROTATE
     search: str = ""
     atlas_search: str = ""
+    page: int = 0  # of the atlas
     closed: tuple[str, ...] = ()  # bones whose children the tree hides
     hidden: tuple[str, ...] = ()  # slots taken out of the picture only
     skin: str = ""
@@ -82,7 +86,8 @@ class SpineDocument:
         self._undone: list[tuple] = []
         self._top = None
         self._drag: dict | None = None
-        self._last_pick: tuple[tuple[float, float], int] = ((-1.0, -1.0), 0)
+        self._clicks, self._sheet_clicks = Cycle(SAME_SPOT), Cycle(0.01)
+        self._page_files: dict[Path, bytes] = {}
         self.state.name = self.session.document["bones"][0]["name"]
         self.src, _changed = self.session.write_preview({SETUP: {}})
         self._written = self.session._revision
@@ -183,7 +188,7 @@ class SpineDocument:
         known = {
             "hide": self.toggle_hidden, "isolate": self.solo, "show_all": self.show_all,
             "tool_move": lambda: self.set_tool(TRANSLATE), "tool_pick": lambda: self.set_tool(ROTATE), "tool_box": self.toggle_bones,
-            "tab_1": lambda: self.set_tab(STRUCTURE), "tab_2": lambda: self.set_tab(SLOTS), "tab_3": lambda: self.set_tab(ATLAS),
+            **{f"tab_{n}": partial(self.store.set_task, task) for n, task in enumerate(TASKS, 1)},
             "key_slot": self.key_slot, "clear_slot_key": self.clear_slot_key, "raise_slot": lambda: self.move_slot(1), "lower_slot": lambda: self.move_slot(-1),
         }
         if action in known and not ("_slot" in action and state.kind != SLOT):
@@ -277,6 +282,8 @@ class SpineDocument:
         state = self.state
         if not state.skin:
             state.skin = self.player.state.get("skin") or next(iter(self.session.skin_names), "")
+        elif state.skin in self.session.skin_names:  # a player of another size took over
+            self.player.set_skin(state.skin)
         self._animation = ""
         self._show_hidden()
         self._show_marks()
@@ -325,6 +332,8 @@ class SpineDocument:
             return
         track = self.track("")
         state.kind, state.name = kind, name
+        if (region := self.region()) is not None:
+            state.page = next(n for n, (a, i, _r) in enumerate(self._pages()) if (a, i) == (region["atlas"], region["region"].page_index))
         self._show_marks()
         if self.track("") != track:
             self.store.state.key = None
@@ -361,8 +370,73 @@ class SpineDocument:
         closed = self.state.closed
         self.state.closed = tuple(b for b in closed if b != bone) if bone in closed else (*closed, bone)
 
-    def set_tab(self, tab: str) -> None:
-        self.state.tab = tab
+    def task_changed(self) -> None:
+        """The slot chosen for one task is the region to paint in the next, and back."""
+        state, task = self.state, self.store.state.task
+        if task == TEXTURES and state.kind == SLOT and (region := self.region_of(state.name)) is not None:
+            self.select(REGION, self.region_key(region))
+            state.reveal += 1
+        elif task != TEXTURES and state.kind == REGION and (slots := self.targets()):
+            self.select(SLOT, slots[0])
+            self.reveal(self.selected_bone())
+
+    # ── the atlas beside the model ───────────────────────────────────────────
+
+    def _pages(self) -> list[tuple[str, int, dict]]:
+        """(atlas, page, one of its regions)"""
+        found: dict[tuple[str, int], dict] = {}
+        for region in self.session.atlas_regions():
+            found.setdefault((region["atlas"], region["region"].page_index), region)
+        return [(*key, region) for key, region in found.items()]
+
+    def sheet(self) -> Sheet:
+        pages = self._pages()
+        page = min(self.state.page, len(pages) - 1)
+        atlas, index, sample = pages[page]
+        width, height = self._page_size(sample)
+        chosen, region = (), self.region()
+        if region is not None and (region["atlas"], region["region"].page_index) == (atlas, index):
+            box = region["region"]
+            chosen = (rectangle(box.x / width, box.y / height, box.packed_width / width, box.packed_height / height),)
+        return Sheet(tuple(r["parsed"].pages[i].name for _a, i, r in pages), page, width, height, chosen)
+
+    def sheet_data(self) -> tuple[object, bytes]:
+        pages = self._pages()
+        page = min(self.state.page, len(pages) - 1)
+        data = self._page_data(pages[page][2])
+        return (page, id(data)), data
+
+    def _page_data(self, region: dict) -> bytes:
+        """The picture file of the page a region is on."""
+        path = (region["parsed"].atlas_path.parent / region["parsed"].pages[region["region"].page_index].name).resolve()
+        relative = path.relative_to(self.session.project.source_root).as_posix()
+        if (edited := self.session._textures.get(relative)) is not None:
+            return edited
+        if path not in self._page_files:
+            self._page_files[path] = path.read_bytes()
+        return self._page_files[path]
+
+    def _page_size(self, region: dict) -> tuple[int, int]:
+        size = region["parsed"].pages[region["region"].page_index].size
+        if size is None:
+            with Image.open(io.BytesIO(self._page_data(region))) as image:
+                size = image.size
+        return size
+
+    def show_page(self, page: int) -> None:
+        self.state.page = page
+
+    def click_sheet(self, x: float, y: float) -> None:
+        pages = self._pages()
+        atlas, index, sample = pages[min(self.state.page, len(pages) - 1)]
+        width, height = self._page_size(sample)
+        x, y = x * width, y * height
+        found = [r for r in self.session.atlas_regions() if (r["atlas"], r["region"].page_index) == (atlas, index)
+                 and r["region"].x <= x <= r["region"].x + r["region"].packed_width and r["region"].y <= y <= r["region"].y + r["region"].packed_height]
+        if found:
+            self.state.atlas_search = ""
+            self.select(REGION, self.region_key(self._sheet_clicks.pick((x / width, y / height), found)))
+            self.state.reveal += 1
 
     def region(self) -> dict | None:
         """The selected atlas region."""
@@ -468,7 +542,8 @@ class SpineDocument:
             self.player.pose_bone(name, None)
 
     def _pick_bone(self, name: str) -> None:
-        self.state.tab, self.state.search = STRUCTURE, ""
+        self.state.search = ""
+        self.store.set_task(MOTION)
         self.select(BONE, name)
         self.reveal(name)
 
@@ -489,11 +564,8 @@ class SpineDocument:
             return
         if not slots or player is not self.player:
             return
-        before, depth = self._last_pick
-        depth = (depth + 1) % len(slots) if abs(before[0] - at[0]) + abs(before[1] - at[1]) < SAME_SPOT else 0
-        self._last_pick = (at, depth)
-        slot, state = slots[depth], self.state
-        if state.tab == ATLAS and (region := self.region_of(slot)) is not None:
+        slot, state = self._clicks.pick(at, slots), self.state
+        if self.store.state.task == TEXTURES and (region := self.region_of(slot)) is not None:
             state.atlas_search = ""
             self.select(REGION, self.region_key(region))
             state.reveal += 1

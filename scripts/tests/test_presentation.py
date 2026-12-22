@@ -11,8 +11,9 @@ from app.core.models import LibraryEntry
 from app.i18n import tr
 from app.presentation import curves, motions, playback, shortcuts
 from app.presentation.library_view import Query, apply
+from app.presentation.sheet import Cycle, loops, meshes_at
 from app.presentation.viewport import ZOOM_MAX, Stage, Viewport
-from app.ui import routes, tokens
+from app.ui import icons, routes, tokens
 from app.ui.layout import LayoutState
 
 
@@ -62,6 +63,25 @@ class MotionsTest(unittest.TestCase):
         self.assertEqual(motions.answers(actions[:1], ["Head"]), ())
 
 
+class SheetTest(unittest.TestCase):
+    square = {"id": "square", "uvs": [(0, 1), (1, 1), (1, 0), (0, 0)], "indices": [0, 1, 2, 0, 2, 3]}
+    small = {"id": "small", "uvs": [(0, 1), (0.5, 1), (0, 0.5)], "indices": [0, 1, 2]}
+
+    def test_outline(self):
+        (row,) = loops(self.square["indices"])
+        self.assertEqual((len(row), set(row)), (4, {0, 1, 2, 3}))  # without the diagonal
+        self.assertEqual(sorted(len(r) for r in loops([0, 1, 2, 5, 6, 7])), [3, 3])
+
+    def test_click(self):
+        both = [self.square, self.small]
+        self.assertEqual(meshes_at(0.1, 0.1, both), ["small", "square"])
+        self.assertEqual(meshes_at(0.9, 0.9, both), ["square"])
+        self.assertEqual(meshes_at(1.1, 0.5, both), [])
+        cycle = Cycle(0.01)
+        self.assertEqual([cycle.pick((0.1, 0.1), "ab") for _ in range(3)], ["a", "b", "a"])
+        self.assertEqual(cycle.pick((0.5, 0.1), "ab"), "a")
+
+
 class ViewportTest(unittest.TestCase):
     def test_zoom_keeps_the_point_under_the_pointer(self):
         view, at = Viewport(1.5, 0.2, -0.1), (0.4, 0.3)
@@ -83,6 +103,9 @@ class ViewportTest(unittest.TestCase):
         self.assertEqual(stage.delta(100, 100), (1, -1))
         self.assertEqual(stage.stretch, 2)
         self.assertEqual(Stage(400, 50, (100, 100)).stretch, 1)
+        self.assertFalse(Stage(200, 200, (400, 400)).misfit)  # made smaller it stays sharp
+        self.assertTrue(Stage(400, 400, (200, 200)).misfit)
+        self.assertTrue(Stage(400, 200, (400, 400)).misfit)
 
 
 class ShellRulesTest(unittest.TestCase):
@@ -167,6 +190,12 @@ class ArchitectureTest(unittest.TestCase):
             self.assertNotRegex(text, r"import flet as|from \.\.+(ui|presentation)", path)
         for path, text in self.files("presentation"):
             self.assertNotRegex(text, r"import flet|from \.\.+ui", path)
+
+    def test_icons_exist(self):
+        """A missing one would only show when its part of a page is drawn."""
+        for path, text in self.files("ui"):
+            for group, name in re.findall(r"\b(AppIcon|StateIcon|NavIcon)\.([A-Z_0-9]+)", text):
+                self.assertTrue(hasattr(getattr(icons, group), name), f"{path}: {group}.{name}")
 
     def test_icons_and_colors(self):
         for path, text in self.files("ui"):

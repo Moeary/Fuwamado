@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 
 ZOOM_MIN, ZOOM_MAX = 0.1, 20.0
 OFFSET_MAX = 20.0
+MISFIT = 1.12
 STEP = 1.2  # one press of the zoom buttons
 
 
@@ -53,6 +54,13 @@ class Stage:
         """How much to enlarge the picture to reach the stage's edge; a smaller stage shrinks it by itself."""
         w, h = self.picture
         return max(1.0, min(self.width / w, self.height / h))
+
+    @property
+    def misfit(self) -> bool:
+        """The picture is clearly smaller than the stage, or of another shape: one made anew would look better."""
+        w, h = self.picture
+        across, down = self.width / w, self.height / h
+        return min(across, down) > MISFIT or max(across, down) / min(across, down) > MISFIT
 
     def delta(self, dx: float, dy: float) -> tuple[float, float]:
         """A pointer move in logical pixels, in view units."""
