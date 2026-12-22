@@ -16,6 +16,7 @@ from ..ui.services import transfer
 
 DOWNLOAD_VALID = 3600  # seconds
 FONTS = ROOT / ".native" / "webfonts"
+ICONS = Path(__file__).with_name("web")  # instead of those of Flet's client
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -105,7 +106,15 @@ class Files:
         app.add_api_route("/send/{key}", self.finish, methods=["POST"], response_class=Response)
         for family in ("notosanssc", "notosansjp", "notosanskr", "notosanssymbols", "notosanssymbols2"):
             app.add_api_route(f"/assets/fonts/{family}/{{rest:path}}", self._font_of(family), methods=["GET"])
+        for icon in sorted(ICONS.rglob("*.png")):
+            app.add_api_route(f"/{icon.relative_to(ICONS).as_posix()}", self._icon(icon), methods=["GET"])
         app.router.routes.extend(flet_routes)
+
+    def _icon(self, path: Path):
+        async def icon() -> FileResponse:
+            return FileResponse(path, media_type="image/png")
+
+        return icon
 
     def _font_of(self, family: str):
         async def font(rest: str) -> FileResponse:

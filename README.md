@@ -1,5 +1,7 @@
 # Fuwamado（浮窗）
 
+![Fuwamado](docs/fuwamado_logo.png)
+
 用 [Flet](https://flet.dev) 和 [flet-anim](https://github.com/Moeary/flet-anim) 写的 Live2D / Spine 资源工具：解包、预览、轻编辑、PSD 改图与贴图回写。
 功能对应 [LpkUnpackerGUI](https://github.com/Moeary/LpkUnpackerGUI)，核心代码移植自它的 `dev` 分支。
 有桌面版、服务端版（Python 后端，用浏览器访问）和浏览器版（WebAssembly 静态网站，没有后端）。

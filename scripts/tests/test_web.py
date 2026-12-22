@@ -226,6 +226,7 @@ class Addresses(unittest.IsolatedAsyncioTestCase):
         file.write_bytes(b"abc")
         self.assertEqual(await self.ask("GET", self.files.offer(file)), (200, b"abc"))
         self.assertEqual((await self.ask("GET", "/download/guess"))[0], 404)
+        self.assertEqual(await self.ask("GET", "/favicon.png"), (200, (ROOT / "app/server/web/favicon.png").read_bytes()))
         self.assertEqual((await self.ask("GET", "/assets/fonts/notosanssc/../../../../pixi.toml"))[0], 404)
 
 
@@ -275,6 +276,7 @@ class BrowserSite(unittest.TestCase):
     def test_it_is_complete(self):
         text = (self.SITE / "index.html").read_text(encoding="utf-8")
         self.assertIn('new URL("pyodide/pyodide.mjs"', text)
+        self.assertEqual((self.SITE / "favicon.png").read_bytes(), (ROOT / "app/server/web/favicon.png").read_bytes())
         for name in ("send.html", "pyodide/pyodide.mjs", "packages/opencv_python.zip"):
             self.assertTrue((self.SITE / name).is_file(), name)
         self.assertTrue(any((self.SITE / "assets/fonts/notosanssc").rglob("*.woff2")))

@@ -154,6 +154,7 @@ def publish(base_url: str, later: list[Path]) -> None:
         raise SystemExit("flet publish writes another index.html now: check the address of Pyodide in it")
     index.write_text(fixed, encoding="utf-8")
     shutil.copy2(ROOT / "app/server/send.html", SITE)
+    shutil.copytree(ROOT / "app/server/web", SITE, dirs_exist_ok=True)  # the icons
     shutil.copytree(web_fonts.ensure(), SITE / "assets/fonts", dirs_exist_ok=True)
     (SITE / "packages").mkdir()
     for wheel in later:

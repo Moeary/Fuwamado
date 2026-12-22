@@ -13,7 +13,7 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - `app/live2d`、`app/spine`：编辑器用的渲染器，由 flet-anim 在独立进程按模块路径载入
 - `app/presentation`：纯计算（筛选排序、视图变换）；不得导入 flet
 - `app/ui`：`shell.py` 统筹，`stores/` 存状态，`pages/` 与 `components/` 只负责呈现
-- `scripts/tools`：`native.py` 编译 Spine 和版本转换器（`third_party/spine_converter`），`build.py` 打包，`make_icon.py` 画占位图标；`wasm_native.py`、`wasm.py`、`web_fonts.py` 生成浏览器版
+- `scripts/tools`：`native.py` 编译 Spine 和版本转换器（`third_party/spine_converter`），`build.py` 打包，`make_icon.py` 由 `docs/fuwamado_icon.png` 生成各处图标；`wasm_native.py`、`wasm.py`、`web_fonts.py` 生成浏览器版
 - `scripts/tests`：先调用 `isolation.isolate()`，不得碰真实数据目录
 
 ## 约定
