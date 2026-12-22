@@ -1,6 +1,9 @@
-import tempfile
 import json
+import os
 import socket
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +12,7 @@ from app.studio.mcp_launch import (
     animation_mcp_config, animation_mcp_endpoint, animation_mcp_guide,
     animation_mcp_launch, bind_animation_mcp_port, validate_mcp_port,
 )
+from app.studio.paths import python_command
 
 
 class McpLaunchTests(unittest.TestCase):
@@ -26,6 +30,20 @@ class McpLaunchTests(unittest.TestCase):
                 config = animation_mcp_config(directory)["mcpServers"]["live2d-spine-animation"]
             self.assertTrue(config["args"][2].startswith("from multiprocessing.spawn import spawn_main"))
             self.assertEqual(config["env"]["PYTHONHOME"], "/app/python")
+
+    def test_packaged_children_read_pth_files(self):
+        """pywin32, which MCP needs on Windows, is found by one."""
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory) / "site-packages"
+            (site / "inner").mkdir(parents=True)
+            (site / "some.pth").write_text("inner\n")
+            (site / "inner/only_by_pth.py").write_text("")
+            with patch.dict("os.environ", {"FLET_PLATFORM": "windows"}):
+                start, found, _ = python_command("mcp_server")[3].partition("from app.studio")
+            self.assertTrue(found)
+            done = subprocess.run([sys.executable, "-c", start + "import only_by_pth"], capture_output=True, text=True,
+                                  env={**os.environ, "PYTHONPATH": str(site)}, check=False)
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
 
     def test_missing_workspace_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

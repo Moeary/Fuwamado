@@ -50,10 +50,12 @@ def python_command(module: str, *args: str) -> list[str]:
 
     A packaged app is its own executable. It opens a window for everything but
     the command line of a multiprocessing child, so the code starts like one;
-    the paths it needs are in the environment the app passes on.
+    the paths it needs are in the environment the app passes on.  Python reads
+    the .pth files of site folders only, and pywin32 (for MCP) is found by one.
     """
     if not is_packaged():
         return [sys.executable, "-u", "-m", f"app.studio.{module}", *args]
-    code = ("from multiprocessing.spawn import spawn_main; import sys; "
+    code = ("from multiprocessing.spawn import spawn_main; import os, site, sys; "
+            "[site.addsitedir(p) for p in os.environ.get('PYTHONPATH', '').split(os.pathsep) if p.endswith('site-packages')]; "
             f"from app.studio.{module} import main; sys.exit(main(sys.argv[1:]))")
     return [sys.executable, "-u", "-c", code, *args]
