@@ -21,12 +21,15 @@ Flet 1.1（声明式）+ flet-anim 的 Live2D / Spine 解包、预览与编辑�
 - 图标只在 `app/ui/icons.py` 引用 `ft.Icons`；颜色只在 `app/ui/tokens.py`（预览背景除外）。测试会检查。
 - 状态用元组和 frozen dataclass：`@ft.observable` 会复制列表和字典。
 - 窗口尺寸只经 `LayoutState`；启动初期 `page.width` 和 `page.window.width` 都可能是客户端旧值。
+- 响应式断点只在 `app/ui/layout.py`：`compact`（底部导航）、`side_panel`（面板在右侧，否则在舞台下方）、`toolbar`、`narrow_stage`、`short`。舞台与面板经 `components/workbench.py` 按坐标摆放，跨断点只改数字，播放器不挪位置；改动后跑 `test_every_window_size`。
+- 提示条一律用 `Shell.notify`，它会避开手机上的底部导航。
 - 界面文字用 `tr(英, 中, 日)`。
 
 ## 容易踩的坑
 
 - 播放器跨渲染保留在 `ViewerStore`。它和它的面板必须放在 `controls` 列表里：Flet 1.1.4 对 `content`
-  这类单值字段中保留的同一控件不更新父引用，旧父控件回收后播放器会报 “Control must be added to the page first”。
+  这类单值字段中保留的同一控件不更新父引用，旧父控件回收后播放器会报 “Control must be added to the page first”。会自行重绘的组件（如 `Pair`）
+  收到的控件同样如此。
 - flet-anim 0.8.0 的 `close_desktop` 不认识 `page.render` 的根组件，`Shell.close` 先换成空列表。
 - 隐藏预览页的面板用 `visible=False`，不要从树中拿掉：播放器换了位置就会重启进程。
 - 被别的窗口完全遮住的窗口不绘制，播放器便等不到第一帧：用真窗口测试时逐个运行。

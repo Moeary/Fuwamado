@@ -10,10 +10,10 @@ from ...i18n import tr
 from ...presentation import curves, playback
 from ..components.form import badge, hint, note, number_input
 from ..components.page_frame import message
-from ..components.split_handle import SplitHandle
 from ..components.stage import backdrop, backdrop_menu, player_layers, scroll_zoom, zoom_buttons
 from ..components.stage_bar import stage_bar
 from ..components.texture_view import TextureView
+from ..components.workbench import Pair, use_workbench
 from ..icons import AppIcon, StateIcon
 from ..stores.app_state import use_shell
 from ..stores.editor import EMPTY, FAILED, LOADING, READY
@@ -22,8 +22,6 @@ from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Size, Space
 from .editor_live2d import live2d_panel, live2d_tools
 from .editor_look import texture_tools
-
-CURVE_HEIGHT = 170
 
 
 def button(shell, icon, tip: str, action, *, on: bool = False, disabled: bool = False) -> ft.IconButton:
@@ -50,29 +48,44 @@ def _bar(shell) -> ft.Control:
     state = store.state
     off = state.phase != READY or bool(state.busy)
     marks = [badge(shell, tr("Unsaved", "未保存", "未保存"), "warning")] if state.dirty else []
+    wide = shell.state.layout.toolbar
     right: list[ft.Control] = []
     if state.busy:
-        right += [ft.ProgressRing(value=state.progress, width=Size.ICON, height=Size.ICON), note(shell, state.busy, lines=1),
+        right += [ft.ProgressRing(value=state.progress, width=Size.ICON, height=Size.ICON, tooltip=state.busy),
+                  *([note(shell, state.busy, lines=1)] if wide else []),
                   button(shell, AppIcon.REMOVE, tr("Cancel", "取消", "キャンセル"), store.cancel)]
+
+    def item(text: str, icon, action, *, disabled: bool = False) -> ft.PopupMenuItem:
+        return ft.PopupMenuItem(content=text, icon=icon, disabled=disabled, on_click=lambda _e: action())
+
+    busy = bool(state.busy)
+    recover = tr("Recovery points", "恢复工程", "復元ポイント")
+    opening = [item(tr("File…", "文件…", "ファイル…"), AppIcon.OPEN_FILE, lambda: run(editing.pick), disabled=busy),
+               item(tr("Folder…", "文件夹…", "フォルダー…"), AppIcon.FOLDER, lambda: run(editing.pick_folder), disabled=busy),
+               item(tr("Close the model", "关闭模型", "モデルを閉じる"), AppIcon.REMOVE, lambda: run(editing.close_model), disabled=busy)]
+    exports = [item(tr("Animation…", "动画…", "アニメーション…"), None, editing.export_animation, disabled=off),
+               item(tr("Model…", "模型…", "モデル…"), None, lambda: run(editing.export_model), disabled=off)]
+    if state.kind == LIVE2D:
+        exports += [item(tr("ViewerEX click-to-change package…", "ViewerEX 点击换装包…", "ViewerEX 着せ替えパッケージ…"), None,
+                         lambda: run(editing.look.export_package), disabled=off),
+                    item(tr("ViewerEX project from several models…", "ViewerEX 换装工程（多个模型）…", "ViewerEX 着せ替えプロジェクト…"), None,
+                         shell.tooling.show_mod)]
+    save = tr("Save an edited copy", "将编辑后的副本保存到新文件夹", "編集済みコピーを保存")
     right += [
         button(shell, AppIcon.UNDO, hint(tr("Undo", "撤销", "元に戻す"), "undo"), store.undo, disabled=off or not state.can_undo),
-        button(shell, AppIcon.REDO, hint(tr("Redo", "重做", "やり直す"), "redo"), store.redo, disabled=off or not state.can_redo),
-        button(shell, AppIcon.HISTORY, tr("Recovery points", "恢复工程", "復元ポイント"), lambda: run(editing.recover), disabled=bool(state.busy)),
-        ft.PopupMenuButton(icon=AppIcon.OPEN_FILE, tooltip=tr("Open", "打开", "開く"), disabled=bool(state.busy), items=[
-            ft.PopupMenuItem(content=tr("File…", "文件…", "ファイル…"), icon=AppIcon.OPEN_FILE, on_click=lambda _e: run(editing.pick)),
-            ft.PopupMenuItem(content=tr("Folder…", "文件夹…", "フォルダー…"), icon=AppIcon.FOLDER, on_click=lambda _e: run(editing.pick_folder)),
-            ft.PopupMenuItem(content=tr("Close the model", "关闭模型", "モデルを閉じる"), icon=AppIcon.REMOVE,
-                             on_click=lambda _e: run(editing.close_model))]),
-        ft.PopupMenuButton(icon=AppIcon.EXPORT, tooltip=tr("Export", "导出", "書き出し"), disabled=off, items=[
-            ft.PopupMenuItem(content=tr("Animation…", "动画…", "アニメーション…"), on_click=lambda _e: editing.export_animation()),
-            ft.PopupMenuItem(content=tr("Model…", "模型…", "モデル…"), on_click=lambda _e: run(editing.export_model)),
-            *([ft.PopupMenuItem(content=tr("ViewerEX click-to-change package…", "ViewerEX 点击换装包…", "ViewerEX 着せ替えパッケージ…"),
-                                on_click=lambda _e: run(editing.look.export_package)),
-               ft.PopupMenuItem(content=tr("ViewerEX project from several models…", "ViewerEX 换装工程（多个模型）…", "ViewerEX 着せ替えプロジェクト…"),
-                                on_click=lambda _e: shell.tooling.show_mod())] if state.kind == LIVE2D else [])]),
-        ft.FilledButton(tr("Save", "保存", "保存"), icon=AppIcon.SAVE, disabled=off, tooltip=hint(
-            tr("Save an edited copy", "将编辑后的副本保存到新文件夹", "編集済みコピーを保存"), "save"), on_click=lambda _e: run(editing.save)),
-    ]
+        button(shell, AppIcon.REDO, hint(tr("Redo", "重做", "やり直す"), "redo"), store.redo, disabled=off or not state.can_redo)]
+    if wide:
+        right += [
+            button(shell, AppIcon.HISTORY, recover, lambda: run(editing.recover), disabled=busy),
+            ft.PopupMenuButton(icon=AppIcon.OPEN_FILE, tooltip=tr("Open", "打开", "開く"), disabled=busy, items=opening),
+            ft.PopupMenuButton(icon=AppIcon.EXPORT, tooltip=tr("Export", "导出", "書き出し"), disabled=off, items=exports),
+            ft.FilledButton(tr("Save", "保存", "保存"), icon=AppIcon.SAVE, disabled=off, tooltip=hint(save, "save"), on_click=lambda _e: run(editing.save))]
+    else:
+        right += [
+            button(shell, AppIcon.SAVE, hint(save, "save"), lambda: run(editing.save), on=True, disabled=off),
+            ft.PopupMenuButton(icon=AppIcon.MORE, tooltip=tr("More", "更多", "その他"), items=[
+                *opening, ft.PopupMenuItem(), item(recover, AppIcon.HISTORY, lambda: run(editing.recover), disabled=busy), ft.PopupMenuItem(),
+                item(tr("Export", "导出", "書き出し"), AppIcon.EXPORT, lambda: None, disabled=True), *exports])]
     return stage_bar(shell, state, marks=marks, detail=note(shell, text, lines=1) if (text := _status(shell)) else None, right=right)
 
 
@@ -177,48 +190,65 @@ def _timeline(shell) -> ft.Control:
     names = store.doc.animations() if store.doc is not None else {}
     track = store.track
     still = not ready or not state.animation
-    opened, set_opened = ft.use_state(app_config.get("timeline_open"))
+    view = shell.state.layout
+    wanted, set_wanted = ft.use_state(app_config.get("timeline_open"))
+    wanted_short, set_wanted_short = ft.use_state(False)
+    # A low window starts without the curve; above a sheet there is room for one of the two.
+    covered = not view.side_panel and shell.state.panel_open
+    opened = (wanted_short if view.short else wanted) and not covered
 
     def fold() -> None:
-        app_config.set("timeline_open", not opened)
-        set_opened(not opened)
+        if covered:
+            shell.show_panel(False)
+        if view.short:
+            set_wanted_short(not opened)
+        else:
+            app_config.set("timeline_open", not opened)
+            set_wanted(not opened)
 
-    head = ft.Row(spacing=0, scroll=ft.ScrollMode.AUTO, height=52, controls=[
-        ft.Dropdown(key=f"animations:{state.revision}:{state.animation}", width=220, dense=True, editable=True, enable_filter=True, disabled=not ready,
+    narrow = view.narrow_stage
+    choose = [
+        ft.Dropdown(key=f"animations:{state.revision}:{state.animation}", width=150 if narrow else 220, dense=True, editable=True, enable_filter=True,
+                    disabled=not ready,
                     hint_text=tr("No animation", "没有动作", "モーションなし"), value=(state.animation or " ") if state.animation in names else None, menu_height=360,
                     # An entry without a name (Spine's setup pose) needs a key all the same.
                     options=[ft.DropdownOption(key=n or " ", text=label) for n, label in names.items()],
                     on_select=lambda e: store.select_animation("" if e.control.value == " " else e.control.value or ""),
-                    on_focus=lambda _e: setattr(shell, "typing", True), on_blur=lambda _e: setattr(shell, "typing", False)),
+                    on_focus=lambda _e: setattr(shell, "typing", True), on_blur=lambda _e: setattr(shell, "typing", False))]
+    manage = [
         button(shell, AppIcon.ADD, hint(tr("New animation", "新建动作", "新しいモーション"), "new_animation"),
                lambda: run(editing.new_animation), disabled=not ready),
         button(shell, AppIcon.COPY, hint(tr("Copy the animation", "复制动作", "モーションを複製"), "copy_animation"),
                lambda: run(editing.copy_animation), disabled=still),
         button(shell, AppIcon.DELETE, tr("Delete the animation", "删除动作", "モーションを削除"),
-               lambda: run(editing.delete_animation), disabled=still),
-        ft.VerticalDivider(width=Space.LG),
-        button(shell, StateIcon.PLAY_PAUSE.pick(state.playing), hint(tr("Play or pause", "播放 / 暂停", "再生 / 一時停止"), "play"),
-               store.toggle_play, disabled=still),
+               lambda: run(editing.delete_animation), disabled=still)]
+    play = [button(shell, StateIcon.PLAY_PAUSE.pick(state.playing), hint(tr("Play or pause", "播放 / 暂停", "再生 / 一時停止"), "play"),
+                   store.toggle_play, disabled=still)]
+    rest = [
         button(shell, StateIcon.LOOP.pick(state.looping), tr("Repeat", "循环播放", "繰り返し"),
                lambda: setattr(state, "looping", not state.looping), on=state.looping, disabled=still),
         _playback_menu(shell),
         *([number_input(shell, tr("Seconds", "时长", "長さ"), store.duration, store.doc.set_duration, width=80, disabled=still)]
-          if hasattr(store.doc, "set_duration") else []),
-        ft.Container(padding=ft.Padding.symmetric(horizontal=Space.SM), content=ft.Row([store.clock], tight=True)),
-        ft.VerticalDivider(width=Space.LG),
+          if hasattr(store.doc, "set_duration") else [])]
+    clock = [ft.Container(padding=ft.Padding.symmetric(horizontal=Space.SM), content=ft.Row([store.clock], tight=True))]
+    keys = [
         button(shell, AppIcon.ADD_KEY, hint(tr("Key the present value here", "在当前时间添加关键帧", "現在の値をキーにする"), "add_key"),
                store.add_key, disabled=still or track is None),
         button(shell, AppIcon.DELETE_KEY, hint(tr("Delete the key", "删除所选关键帧", "キーを削除"), "delete_key"),
                store.delete_key, disabled=still or state.key is None),
-        button(shell, StateIcon.TIMELINE.pick(opened), tr("Show or hide the curve", "展开 / 收起曲线", "カーブの表示"), fold),
-    ])
+        button(shell, StateIcon.TIMELINE.pick(opened), tr("Show or hide the curve", "展开 / 收起曲线", "カーブの表示"), fold)]
+    rule = ft.VerticalDivider(width=Space.LG)
+    # The rest is a swipe away where it does not fit.
+    groups = [*play, *choose, *keys, rule, *clock, *rest, *manage] if narrow else [
+        *choose, *manage, rule, *play, *rest, *clock, ft.VerticalDivider(width=Space.LG), *keys]
+    head = ft.Row(spacing=0, scroll=ft.ScrollMode.AUTO, height=52, controls=groups)
     parts: list[ft.Control] = [head]
     if opened:
         label = state.track or tr("No track", "未选择轨道", "トラックなし")
         parts.append(ft.Row(spacing=Space.SM, height=44, controls=[
             ft.Container(expand=True, padding=ft.Padding.only(left=Space.SM), content=ft.Text(
                 label, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, style=text_style(TYPE.label))), *_key_tools(shell)]))
-        parts.append(ft.Container(height=CURVE_HEIGHT, bgcolor=palette.lowest, border_radius=Radius.CONTROL,
+        parts.append(ft.Container(height=view.curve_height(), bgcolor=palette.lowest, border_radius=Radius.CONTROL,
                                   clip_behavior=ft.ClipBehavior.HARD_EDGE, content=ft.Row(
                                       vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[store.curve])))
     return ft.Container(bgcolor=palette.surface, padding=ft.Padding.only(left=Space.MD, right=Space.MD, bottom=Space.SM),
@@ -233,8 +263,7 @@ def EditorPage():
     shell = use_shell()
     store, editing = shell.editor, shell.editing
     state, _ = ft.use_state(store.state)
-    width, set_width = ft.use_state(float(app_config.get("inspector_width")))
-    dragged = ft.use_ref(width)
+    workbench = use_workbench()
     run = shell.page.run_task
     if state.phase == EMPTY:
         return message(
@@ -256,30 +285,16 @@ def EditorPage():
         return message(shell, AppIcon.ERROR, tr(f"Could not edit {state.name}", f"无法编辑 {state.name}", f"{state.name} を編集できません"),
                        state.error, actions=actions, danger=True)
 
-    view = shell.state.layout
-    shown = view.inspector_width(width)
-
-    def drag(dx: float) -> None:
-        dragged.current = view.inspector_width(dragged.current - dx)
-        set_width(dragged.current)
-
     panel: ft.Control = ft.Container()
     if store.doc is not None and state.phase == READY:
         panel = live2d_panel(shell) if state.kind == LIVE2D else _spine().spine_panel(shell)
-    side = ft.Container(width=shown if view.side_panel else None, expand=None if view.side_panel else 2, bgcolor=palette_for(shell.page).surface,
-                        padding=ft.Padding.only(left=Space.SM, right=Space.MD, top=Space.MD, bottom=Space.SM), content=panel)
+    side = ft.Container(bgcolor=palette_for(shell.page).surface, content=panel,
+                        padding=ft.Padding.only(left=Space.SM, right=Space.MD, top=Space.MD if shell.state.layout.side_panel else 0, bottom=Space.SM))
     # The player stays in its place: what a task does not need is hidden, and what it adds stands after it.
-    beside = []
+    beside = None
     if state.task == TEXTURES and store.doc is not None and state.phase == READY:
-        tools = texture_tools(shell, store.doc) if state.kind == LIVE2D else []
-        beside = [ft.VerticalDivider(width=1), TextureView(store.doc, tools)]
-    work = [ft.Row(expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[_stage(shell), *beside]),
-            ft.Container(visible=state.task == MOTION, content=_timeline(shell))]
-    if view.side_panel:
-        middle: ft.Control = ft.Row(expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-            ft.Column(expand=True, spacing=0, controls=work), SplitHandle(drag, lambda: app_config.set("inspector_width", int(dragged.current)), width=Space.SM), side])
-    else:
-        middle = ft.Column(expand=True, spacing=0, controls=[
-            ft.Container(expand=3, content=ft.Column(expand=True, spacing=0, controls=work)), side])
+        beside = TextureView(store.doc, texture_tools(shell, store.doc) if state.kind == LIVE2D else [])
+    work = ft.Column(expand=True, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+        Pair(_stage(shell), beside), ft.Container(visible=state.task == MOTION, content=_timeline(shell))])
     return ft.Column(expand=True, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                     controls=[_bar(shell), middle])
+                     controls=[_bar(shell), workbench(work, side)])

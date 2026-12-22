@@ -142,7 +142,7 @@ def show_guide(shell, text: str, on_copy, on_save) -> None:
     layout = shell.state.layout
     shell.page.show_dialog(ft.AlertDialog(
         title=ft.Text(tr("Guide for AI assistants", "AI 使用指南", "AI 向けガイド")),
-        content=ft.Container(width=min(900, layout.width - 120), height=layout.height - 240, content=ft.ListView(controls=[
+        content=ft.Container(width=layout.dialog_width(900), height=layout.height - 240, content=ft.ListView(controls=[
             ft.Markdown(text, selectable=True, extension_set=ft.MarkdownExtensionSet.GITHUB_WEB)])),
         actions=[ft.TextButton(tr("Copy", "复制", "コピー"), icon=AppIcon.COPY, on_click=lambda _e: on_copy()),
                  ft.TextButton(tr("Save…", "保存…", "保存…"), icon=AppIcon.SAVE, on_click=lambda _e: on_save()),

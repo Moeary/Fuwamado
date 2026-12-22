@@ -37,11 +37,11 @@ def task_switch(shell) -> ft.Control:
 def stage_bar(shell, state, *, marks: list[ft.Control], detail: ft.Control | None, right: list[ft.Control], visible: bool = True) -> ft.Control:
     """``marks`` stand beside the model's name, ``detail`` below it."""
     title = [ft.Text(state.name, style=text_style(TYPE.subtitle), max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, tooltip=state.path)]
-    if state.kind:
+    if state.kind and not shell.state.layout.compact:
         version = getattr(state, "version", "")
         title.append(badge(shell, f"{kind_label(state.kind)} {version}".strip()))
     return ft.Container(
-        visible=visible, bgcolor=palette_for(shell.page).surface, height=Size.STAGE_BAR, padding=ft.Padding.symmetric(horizontal=Space.LG),
-        content=ft.Row(spacing=Space.SM, controls=[
+        visible=visible, bgcolor=palette_for(shell.page).surface, height=Size.STAGE_BAR, padding=ft.Padding.only(left=Space.LG, right=Space.XS if shell.state.layout.compact else Space.LG),
+        content=ft.Row(spacing=0 if shell.state.layout.compact else Space.SM, controls=[
             ft.Column(expand=True, tight=True, spacing=0, controls=[ft.Row(spacing=Space.SM, controls=[*title, *marks]), *([detail] if detail else [])]),
             mode_switch(shell, disabled=state.kind == IMAGE), *right]))

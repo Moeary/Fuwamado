@@ -36,6 +36,7 @@ from .stores.library import LibraryStore
 from .stores.tools import PSD, ToolsStore
 from .stores.viewer import READY, ViewerStore
 from .theme import apply_theme, resolve_mode, set_text_scale
+from .tokens import Size
 from .tooling import Tooling
 from .viewing import Viewing
 
@@ -52,7 +53,7 @@ class Shell:
             app_config.set("language", language_override)
         set_text_scale(app_config.get("text_scale"))
         self.state = AppState(
-            layout=LayoutState(*size),
+            layout=LayoutState(*size), panel_open=app_config.get("panel_open"),
             language=current_language(),
             theme_mode=theme_override or app_config.get("theme_mode"),
         )
@@ -270,7 +271,8 @@ class Shell:
         await self.saved(tr("Picture saved", "截图已保存", "画像を保存しました"), path)
 
     def notify(self, kind: str, title: str, content: str = "", action: str = "", on_action=None, *, long: bool = False) -> None:
-        notice(self.page, kind, title, content, action, on_action, duration_ms=10000 if on_action or long else 4000)
+        above = Size.NAV_BAR if self.state.layout.compact and not self.state.immersive else None
+        notice(self.page, kind, title, content, action, on_action, duration_ms=10000 if on_action or long else 4000, above=above)
 
     def failed(self, title: str, exc: Exception) -> None:
         _log.warning("%s: %s", title, exc, exc_info=not isinstance(exc, REFUSED))
@@ -366,6 +368,10 @@ class Shell:
         """A preference that is read where it is used."""
         app_config.set(key, value)
         self.state.settings_revision += 1
+
+    def show_panel(self, on: bool) -> None:
+        app_config.set("panel_open", on)
+        self.state.panel_open = on
 
     def set_backdrop(self, backdrop: str, color: str = "") -> None:
         """What the model stands on, in the preview and the editor."""

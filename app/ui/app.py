@@ -1,11 +1,11 @@
-"""Root of the interface: the navigation rail beside the current page."""
+"""Root of the interface: the navigation beside the current page, or below it on a phone."""
 from __future__ import annotations
 
 import flet as ft
 
 from .. import edition
 from . import routes
-from .components.navigation import build_rail
+from .components.navigation import build_bar, build_rail
 from .pages.editor import EditorPage
 from .pages.extract import ExtractPage
 from .pages.library import LibraryPage
@@ -25,11 +25,14 @@ def App(shell: Shell):
     destination = shell.state.destination
 
     def body() -> ft.Control:
-        return ft.Row(expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-            build_rail(shell),
-            ft.VerticalDivider(width=1, visible=not shell.state.immersive),
-            ft.Container(expand=True, key=destination, content=PAGES[destination]()),
-        ])
+        beside = not shell.state.immersive and not shell.state.layout.compact
+        return ft.Column(expand=True, spacing=0, controls=[
+            ft.Row(expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                build_rail(shell, visible=beside),
+                ft.VerticalDivider(width=1, visible=beside),
+                ft.Container(expand=True, key=destination, content=PAGES[destination]()),
+            ]),
+            build_bar(shell, visible=not shell.state.immersive and shell.state.layout.compact)])
 
     return ShellContext(shell, body)
 

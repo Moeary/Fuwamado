@@ -20,12 +20,12 @@ from ..tokens import TYPE, Size, Space
 def _filters(shell) -> ft.Control:
     store = shell.library
     query = store.state.query
-    return ft.Row(wrap=True, spacing=Space.SM, run_spacing=Space.SM, controls=[
-        ft.TextField(
-            value=query.text, width=Size.SEARCH_FIELD, dense=True, prefix_icon=AppIcon.SEARCH,
-            hint_text=tr("Search names and folders", "搜索名称或文件夹", "名前・フォルダーを検索"),
-            on_change=lambda e: store.filter(text=e.control.value or ""),
-        ),
+    compact = shell.state.layout.compact
+    search = ft.TextField(
+        value=query.text, width=None if compact else Size.SEARCH_FIELD, dense=True, prefix_icon=AppIcon.SEARCH, key="search",
+        hint_text=tr("Search names and folders", "搜索名称或文件夹", "名前・フォルダーを検索"),
+        on_change=lambda e: store.filter(text=e.control.value or ""))
+    rest = [
         ft.SegmentedButton(
             selected=[query.kind], show_selected_icon=False,
             segments=[ft.Segment(value=k, label=library_view.kind_label(k)) for k in (library_view.ALL, LIVE2D, SPINE)],
@@ -41,10 +41,14 @@ def _filters(shell) -> ft.Control:
             items=[ft.PopupMenuItem(content=library_view.sort_label(s), checked=s == query.sort,
                                     on_click=lambda _e, s=s: store.filter(sort=s)) for s in library_view.SORTS],
         ),
-    ])
+    ]
+    if compact:
+        return ft.Column(tight=True, spacing=Space.SM, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                         controls=[search, ft.Row(spacing=Space.XS, scroll=ft.ScrollMode.AUTO, controls=rest)])
+    return ft.Row(wrap=True, spacing=Space.SM, run_spacing=Space.SM, controls=[search, *rest])
 
 
-def _import_menu(shell) -> ft.Control:
+def _import_menu(shell, *, icon_only: bool) -> ft.Control:
     """What is not a model yet, or many files at once; single files and packages open directly."""
     def item(text: str, icon, action, *args) -> ft.PopupMenuItem:
         return ft.PopupMenuItem(content=text, icon=icon, on_click=lambda _e: action(*args))
@@ -57,16 +61,25 @@ def _import_menu(shell) -> ft.Control:
               item(tr("Write PSDs back…", "批量回写 PSD…", "PSD を書き戻す…"), AppIcon.LAYERS, shell.show_tool, PSD),
               item(tr("ViewerEX click-to-change projects…", "ViewerEX 换装工程…", "ViewerEX 着せ替え…"), AppIcon.WARDROBE, shell.show_tool, MOD)]
     color = palette_for(shell.page).primary
+    if icon_only:
+        return ft.PopupMenuButton(icon=AppIcon.IMPORT, icon_color=color, items=items, tooltip=tr("Import and convert", "导入与转换", "読み込みと変換"))
     return ft.PopupMenuButton(items=items, tooltip=tr("Import and convert", "导入与转换", "読み込みと変換"), content=ft.Container(
         padding=ft.Padding.symmetric(horizontal=Space.MD, vertical=Space.SM), content=ft.Row(tight=True, spacing=Space.SM, controls=[
             ft.Icon(AppIcon.IMPORT, size=Size.ICON, color=color),
             ft.Text(tr("Import", "导入", "読み込み"), style=text_style(TYPE.label, color=color))])))
 
 
-def _open_actions(shell) -> list[ft.Control]:
+def _open_actions(shell, *, icons: bool = False) -> list[ft.Control]:
     run = shell.page.run_task
+    if icons:
+        color = palette_for(shell.page).primary
+        return [
+            _import_menu(shell, icon_only=True),
+            ft.IconButton(icon=AppIcon.OPEN_FILE, icon_color=color, tooltip=tr("Open file", "打开文件", "ファイルを開く"), on_click=lambda _e: run(shell.pick_model)),
+            ft.IconButton(icon=AppIcon.ADD_FOLDER, icon_color=color, tooltip=tr("Add folder", "添加文件夹", "フォルダーを追加"),
+                          on_click=lambda _e: run(shell.pick_folder))]
     return [
-        _import_menu(shell),
+        _import_menu(shell, icon_only=False),
         ft.OutlinedButton(tr("Open file", "打开文件", "ファイルを開く"), icon=AppIcon.OPEN_FILE,
                           on_click=lambda _e: run(shell.pick_model)),
         ft.FilledButton(tr("Add folder", "添加文件夹", "フォルダーを追加"), icon=AppIcon.ADD_FOLDER,
@@ -121,4 +134,4 @@ def LibraryPage():
     rescan = ft.IconButton(icon=AppIcon.RESCAN, disabled=bool(state.scanning),
                            tooltip=tr("Scan the folders again", "重新扫描", "再スキャン"),
                            on_click=lambda _e: shell.page.run_task(store.rescan))
-    return page_frame(shell, title, body, actions=[rescan, *_open_actions(shell)], below=below)
+    return page_frame(shell, title, body, actions=[rescan, *_open_actions(shell, icons=shell.state.layout.compact)], below=below)

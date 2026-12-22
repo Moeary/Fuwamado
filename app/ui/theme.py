@@ -305,6 +305,7 @@ def build_theme(
             title_text_style=text_style(TYPE.section_title, color=p.on_surface, fallback=fallback, family=family),
             content_text_style=text_style(TYPE.body, color=p.on_surface_variant, fallback=fallback, family=family),
             barrier_color=ft.Colors.with_opacity(0.4, p.scrim),
+            inset_padding=ft.Padding.symmetric(horizontal=Space.LG, vertical=Space.XL),  # a phone has no room for more
         ),
         bottom_sheet_theme=ft.BottomSheetTheme(
             bgcolor=p.raised,

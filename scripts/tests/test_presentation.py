@@ -117,10 +117,24 @@ class ShellRulesTest(unittest.TestCase):
             self.assertTrue(routes.label(destination))
 
     def test_layout(self):
-        wide, small = LayoutState(1280, 800), LayoutState(720, 520)
-        self.assertTrue(wide.side_panel)
-        self.assertFalse(small.side_panel)
+        wide, upright, phone, lying = LayoutState(1280, 800), LayoutState(768, 1024), LayoutState(390, 844), LayoutState(844, 390)
+        self.assertEqual([v.side_panel for v in (wide, upright, phone, lying)], [True, False, False, True])
+        self.assertEqual([v.compact for v in (wide, upright, phone, lying)], [False, False, True, False])
+        self.assertEqual([v.toolbar for v in (wide, upright, phone, lying)], [True, False, False, True])
+        self.assertEqual(phone.content_width, 390)  # the navigation is below
+        self.assertLess(phone.content_height, 844)
         self.assertGreaterEqual(LayoutState(840, 600).inspector_width(9999), 260)
+
+    def test_stage_keeps_room(self):
+        for width in range(360, 2000, 40):
+            for height in range(360, 1200, 40):
+                view = LayoutState(width, height)
+                if view.side_panel:
+                    self.assertGreaterEqual(view.content_width - view.inspector_width(9999), 280, view)
+                else:
+                    self.assertGreaterEqual(view.sheet_height(0), 140, view)
+                    self.assertLess(view.sheet_height(9999), view.content_height / 1.5, view)
+                self.assertLess(view.dialog_width(9999), width)
 
     def test_text_contrast(self):
         for mode in ("light", "dark"):

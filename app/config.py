@@ -41,6 +41,8 @@ DEFAULTS: dict[str, Any] = {
     "auto_breath": True,
     "physics": True,
     "inspector_width": 320,
+    "sheet_height": 300,  # the panel below the stage in a narrow window
+    "panel_open": True,  # there
     "export_dir": "",
     # the editor
     "timeline_open": True,

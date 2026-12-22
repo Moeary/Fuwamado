@@ -185,6 +185,7 @@ class Size:
     INSPECTOR = 320  # the viewer's side panel
     SEARCH_FIELD = 260
     STAGE_BAR = 56
+    SHEET_HANDLE = 24  # above the panel where it is below the stage
     FILM = 64  # a picture of the filmstrip
     SMALL_DIALOG = 360
     DIALOG_MAX_WIDTH = 560

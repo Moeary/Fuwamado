@@ -13,7 +13,9 @@ _ICONS = {"success": AppIcon.SUCCESS, "warning": AppIcon.WARNING, "error": AppIc
 
 
 def notice(page: ft.Page, kind: str, title: str, content: str = "", action: str = "",
-           on_action: Callable[[], None] | None = None, *, duration_ms: int = 4000) -> None:
+           on_action: Callable[[], None] | None = None, *, duration_ms: int = 4000,
+           above: float | None = None) -> None:
+    """``above``: over the navigation of a phone, that high and as wide as the page."""
     palette = palette_for(page)
     # The bar has inverse colors, so the badge background (light on dark, dark on light) is the readable one.
     color = {"success": palette.success, "warning": palette.warning, "error": palette.danger}.get(kind, palette.info).bg
@@ -23,7 +25,8 @@ def notice(page: ft.Page, kind: str, title: str, content: str = "", action: str 
                              overflow=ft.TextOverflow.ELLIPSIS))
     page.show_dialog(ft.SnackBar(
         behavior=ft.SnackBarBehavior.FLOATING,
-        width=Size.DIALOG_MAX_WIDTH,
+        width=Size.DIALOG_MAX_WIDTH if above is None else None,
+        margin=None if above is None else ft.Margin.only(left=Space.MD, right=Space.MD, bottom=above + Space.SM),
         show_close_icon=True,
         duration=ft.Duration(milliseconds=duration_ms),
         action=ft.SnackBarAction(label=action, text_color=palette.inverse_primary, on_click=lambda _e: on_action()) if on_action else None,

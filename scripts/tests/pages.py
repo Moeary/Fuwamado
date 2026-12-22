@@ -20,6 +20,8 @@ from app.ui.app import App
 from app.ui.shell import Shell
 from app.ui.stores.app_state import register_shell
 
+SIZES = ((390, 844), (844, 390), (768, 1024), (720, 520), (1280, 800), (1920, 1080))
+
 
 class Client(Connection):
     def __init__(self):
@@ -68,3 +70,20 @@ class PageCase(unittest.IsolatedAsyncioTestCase):
     async def texts(self):
         await asyncio.sleep(0.1)
         return {c.value for c in walk(self.page.views[0]) if isinstance(c, ft.Text) and c.value}
+
+
+def place(root, wanted, path=()):
+    """Where ``wanted(control)`` stands in the page, as the client sees it: types and positions."""
+    if isinstance(root, (list, tuple)):
+        found = (place(item, wanted, (*path, i)) for i, item in enumerate(root))
+        return next((f for f in found if f), None)
+    if not isinstance(root, BaseControl):
+        return None
+    path = (*path, type(root).__name__)
+    if wanted(root):
+        return path
+    for name in ("_b", *(f.name for f in dataclasses.fields(root))):
+        if name not in ("_parent", "_i", "page", "data") and isinstance(value := getattr(root, name, None), (BaseControl, list, tuple)):
+            if found := place(value, wanted, (*path, name)):
+                return found
+    return None

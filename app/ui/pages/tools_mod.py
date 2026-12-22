@@ -88,9 +88,9 @@ def ModTool():
     if store.project is None:
         main = card(shell, [message(
             shell, AppIcon.WARDROBE, tr("Skins that change with a click", "点击换装包", "クリックで着せ替え"),
-            tr("Make a package for Live2DViewerEX from a model and its repainted textures. Start a project, or send skins here from the editor's appearance tab.",
-               "用一个模型和若干改图制作 Live2DViewerEX 换装包。新建工程，或在编辑器“外观”中将皮肤发送到此处。",
-               "モデルと描き替えたテクスチャから Live2DViewerEX 用のパッケージを作ります。新規作成するか、エディターの「外観」からスキンを送ってください。"))], expand=True)
+            tr("Make a package for Live2DViewerEX from a model and its repainted textures. Start a project, or send skins here from the editor (Paint).",
+               "用一个模型和若干改图制作 Live2DViewerEX 换装包。新建工程，或在编辑器“改贴图”中将皮肤发送到此处。",
+               "モデルと描き替えたテクスチャから Live2DViewerEX 用のパッケージを作ります。新規作成するか、エディターの「テクスチャ」からスキンを送ってください。"))], expand=True)
         return two_columns(shell, main, [_projects(shell), *job_bar(shell, store, cancellable=False)])
     if not models:
         main = card(shell, [message(

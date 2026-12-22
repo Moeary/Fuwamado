@@ -218,7 +218,7 @@ def show_comparison(shell, report: dict, on_close) -> None:
     layout = shell.state.layout
     shell.page.show_dialog(ft.AlertDialog(
         title=ft.Text(tr("Before and after", "改前 / 改后对比", "変更の比較")), on_dismiss=lambda _e: on_close(),
-        content=ft.Container(width=min(1200, layout.width - 120), height=layout.height - 180, content=component_content(_Comparison, report))))
+        content=ft.Container(width=layout.dialog_width(1200), height=layout.height - 180, content=component_content(_Comparison, report))))
 
 
 # ── matching the textures of another source ──────────────────────────────────

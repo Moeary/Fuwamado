@@ -11,6 +11,8 @@ from ..icons import AppIcon
 from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Space
 
+SMALL = (ft.Switch, ft.IconButton, ft.Checkbox, ft.Text, ft.ProgressRing)  # stay beside the text on a phone
+
 
 def card(shell, controls: list[ft.Control], *, expand: bool = False, spacing: float = Space.MD) -> ft.Container:
     palette = palette_for(shell.page)
@@ -34,6 +36,9 @@ def row(shell, title: str, control: ft.Control | None = None, hint: str = "") ->
     texts = [ft.Text(title, style=text_style(TYPE.body))]
     if hint:
         texts.append(ft.Text(hint, style=text_style(TYPE.meta, color=palette.on_surface_variant), selectable=True))
+    if shell.state.layout.compact and control is not None and not isinstance(control, SMALL):
+        return ft.Container(padding=ft.Padding.symmetric(vertical=Space.SM), content=ft.Column(tight=True, spacing=Space.SM, controls=[
+            *texts, ft.Row(scroll=ft.ScrollMode.AUTO, controls=[control])]))
     return ft.Container(padding=ft.Padding.symmetric(vertical=Space.SM), content=ft.Row(spacing=Space.LG, controls=[
         ft.Column(expand=True, tight=True, spacing=Space.XXS, controls=texts), *([control] if control else [])]))
 

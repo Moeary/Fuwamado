@@ -9,7 +9,7 @@ from isolation import isolate
 isolate()
 
 import flet as ft
-from pages import PageCase, walk
+from pages import SIZES, PageCase, place, walk
 
 from app.config import app_config
 from app.core.models import IMAGE, LibraryEntry
@@ -19,7 +19,8 @@ from app.i18n import tr
 from app.presentation import shortcuts
 from app.ui import routes
 from app.ui.components.shortcut_list import labels
-from app.ui.stores.viewer import FAILED, READY
+from app.ui.layout import LayoutState
+from app.ui.stores.viewer import EMPTY, FAILED, LOADING, READY
 
 
 class PagesTest(PageCase):
@@ -44,6 +45,26 @@ class PagesTest(PageCase):
         self.shell.select(routes.SETTINGS)
         self.shell.state.settings_section = "programs"
         self.assertIn("Live2D Cubism 3–5", await self.texts())
+
+    async def test_every_window_size(self):
+        """Every page is drawn at every size, and the stage keeps its place: a player that moved would start again."""
+        shell, stages = self.shell, set()
+        shell.library.state.loaded, shell.library.state.folders = True, ("/models",)
+        shell.library.state.entries = (LibraryEntry(1, "/models/a/hero.json", "spine", "spine-json", "hero", 1, 1, 1.0),)
+        for size in SIZES:
+            shell.state.layout = LayoutState(*size)
+            for destination in routes.DESTINATIONS:
+                shell.viewer.state.phase = EMPTY
+                shell.select(destination)
+                self.assertIn(routes.label(routes.SETTINGS), await self.texts(), (size, destination))
+            shell.select(routes.VIEWER)
+            shell.viewer.state.name, shell.viewer.state.phase = "hero", LOADING
+            for immersive in (True, False):
+                shell.state.immersive = immersive
+                self.assertIn("hero", await self.texts(), size)
+                stages.add(place(self.page.views[0], lambda c: isinstance(c, ft.GestureDetector) and c.on_size_change is not None))
+        self.assertEqual(len(stages), 1, stages)
+        self.assertNotIn(None, stages)
 
     async def test_settings(self):
         shell = self.shell

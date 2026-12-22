@@ -8,7 +8,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from isolation import ROOT, isolate
 
@@ -40,11 +39,7 @@ class ExtractStoreTest(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        for target in ("app.ui.stores.extract.notice",):
-            patcher = patch(target)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.store = extract.ExtractStore(SimpleNamespace(page=None))
+        self.store = extract.ExtractStore(SimpleNamespace(page=None, notify=lambda *_a, **_k: None))
         self.store.set_output(str(self.root / "out"))
 
     async def draw(self, path: Path) -> None:

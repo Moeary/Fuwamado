@@ -18,9 +18,9 @@ from ..components.export_dialog import show_export
 from ..components.filmstrip import Filmstrip
 from ..components.form import badge, hint, note, reveal_look, text_input
 from ..components.page_frame import message
-from ..components.split_handle import SplitHandle
 from ..components.stage import backdrop, backdrop_menu, player_layer, scroll_zoom
 from ..components.stage_bar import stage_bar
+from ..components.workbench import use_workbench
 from ..icons import AppIcon, StateIcon
 from ..services import pictures
 from ..stores.app_state import use_shell
@@ -177,6 +177,8 @@ def _controls(shell) -> ft.Control:
         _filmstrip_button(shell),
         _more(shell, off),
     ]
+    if shell.state.layout.narrow_stage:  # zooming is in the menu
+        buttons = [b for b in buttons if isinstance(b, (ft.IconButton, ft.PopupMenuButton))]
     if state.exporting is not None:
         buttons += [ft.ProgressRing(value=state.exporting, width=Size.ICON, height=Size.ICON),
                     _button(shell, AppIcon.REMOVE, tr("Cancel the export", "取消导出", "書き出しを中止"), store.cancel_export)]
@@ -284,7 +286,7 @@ def _contents(shell) -> ft.Control:
     return ft.Column(expand=True, spacing=Space.SM, controls=parts)
 
 
-def _inspector(shell, width: float | None, *, visible: bool) -> ft.Control:
+def _inspector(shell) -> ft.Control:
     store = shell.viewer
     state = store.state
     palette = palette_for(shell.page)
@@ -307,7 +309,7 @@ def _inspector(shell, width: float | None, *, visible: bool) -> ft.Control:
     if several or not model:
         tabs.append(("contents", tr("Files", "内容", "内容")))
 
-    return ft.Container(width=width, expand=width is None, bgcolor=palette.surface, visible=visible,
+    return ft.Container(bgcolor=palette.surface,
                         padding=ft.Padding.only(left=Space.SM, right=Space.LG, top=Space.SM, bottom=Space.MD),
                         content=ft.Column(expand=True, spacing=Space.MD, controls=[
                             ft.SegmentedButton(
@@ -335,8 +337,7 @@ def ViewerPage():
     shell = use_shell()
     store = shell.viewer
     state, _ = ft.use_state(store.state)
-    width, set_width = ft.use_state(float(app_config.get("inspector_width")))
-    dragged = ft.use_ref(width)
+    workbench = use_workbench()
     run = shell.page.run_task
     if state.phase == EMPTY:
         return message(
@@ -360,13 +361,6 @@ def ViewerPage():
         return message(shell, AppIcon.ERROR, tr(f"Could not open {state.name}", f"无法打开 {state.name}",
                                                 f"{state.name} を開けません"), state.error, actions=actions, danger=True)
 
-    view = shell.state.layout
-    shown = view.inspector_width(width)
-
-    def drag(dx: float) -> None:
-        dragged.current = view.inspector_width(dragged.current - dx)
-        set_width(dragged.current)
-
     # Panels are hidden, not taken out: a player that moves to another place in the page starts again.
     panels = not shell.state.immersive
     still = state.kind == IMAGE and state.phase == READY
@@ -377,13 +371,6 @@ def ViewerPage():
         ft.Stack(expand=True, controls=[
             ft.Container(left=0, top=0, right=0, bottom=0, content=_picture_stage(shell) if still else _stage(shell)), leave]),
         ft.Container(visible=panels, content=_picture_controls(shell) if still else _controls(shell)),
-        ft.Container(visible=panels and app_config.get("filmstrip"), content=Filmstrip())])
-    if view.side_panel:
-        body: ft.Control = ft.Row(expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-            stage, ft.Container(visible=panels, content=SplitHandle(
-                drag, lambda: app_config.set("inspector_width", int(dragged.current)), width=Space.SM)),
-            _inspector(shell, shown, visible=panels)])
-    else:
-        body = ft.Column(expand=True, spacing=0, controls=[
-            ft.Container(expand=3, content=stage), ft.Container(expand=2, visible=panels, content=_inspector(shell, None, visible=True))])
-    return ft.Column(expand=True, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[_bar(shell), body])
+        ft.Container(visible=panels and app_config.get("filmstrip") and not shell.state.layout.short, content=Filmstrip())])
+    return ft.Column(expand=True, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+        _bar(shell), workbench(stage, _inspector(shell), panels)])

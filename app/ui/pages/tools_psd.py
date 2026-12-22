@@ -31,9 +31,9 @@ def PsdTool():
             tr("Send the whole PSD project folder (with snapshots and the .lpkpsd.json files) that this app or LpkUnpackerGUI made, after editing its PSDs.",
                "编辑好 PSD 后，发送本软件或 LpkUnpackerGUI 生成的整个 PSD 工程文件夹（含 snapshots 与 .lpkpsd.json）。",
                "PSD を編集したら、本アプリまたは LpkUnpackerGUI が作った PSD プロジェクトのフォルダー全体（snapshots と .lpkpsd.json を含む）を送ってください。") if edition.remote() else
-            tr("For PSDs exported from a Live2D model here or in LpkUnpackerGUI; keep the .lpkpsd.json beside them. To export one, open the model in the editor's appearance tab.",
-               "适用于由本软件或 LpkUnpackerGUI 从 Live2D 模型导出的 PSD，请保留旁边的 .lpkpsd.json。导出 PSD 请在编辑器的“外观”中进行。",
-               "本アプリまたは LpkUnpackerGUI で Live2D モデルから書き出した PSD 用です。隣の .lpkpsd.json を残してください。書き出しはエディターの「外観」で行います。"),
+            tr("For PSDs exported from a Live2D model here or in LpkUnpackerGUI; keep the .lpkpsd.json beside them. To export one, open the model in the editor and choose Paint.",
+               "适用于由本软件或 LpkUnpackerGUI 从 Live2D 模型导出的 PSD，请保留旁边的 .lpkpsd.json。导出 PSD 请在编辑器的“改贴图”中进行。",
+               "本アプリまたは LpkUnpackerGUI で Live2D モデルから書き出した PSD 用です。隣の .lpkpsd.json を残してください。書き出しはエディターの「テクスチャ」で行います。"),
             actions=[add])], expand=True)
 
     def line(index: int, path: Path) -> ft.Control:

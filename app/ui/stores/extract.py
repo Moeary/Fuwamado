@@ -20,7 +20,6 @@ from ...studio.extract.models import ExtractItemResult, ExtractMode, ExtractSour
 from ...studio.extract.planner import ExtractTaskPlan, analyze_sources
 from ...studio.spine_converter import SpineConversionOptions
 from ...studio.steam_integration import SteamIntegration
-from ..services.notify import notice
 
 _log = logging.getLogger(__name__)
 
@@ -112,7 +111,7 @@ class ExtractStore:
             plans, configs = await asyncio.to_thread(analyze_sources, list(paths))
         except Exception as exc:
             _log.exception("Could not read %s", paths)
-            notice(self.shell.page, "error", tr("Could not read the files", "无法读取文件", "ファイルを読み取れません"), str(exc))
+            self.shell.notify("error", tr("Could not read the files", "无法读取文件", "ファイルを読み取れません"), str(exc))
             return 0
         finally:
             self.state.analyzing = False
@@ -201,7 +200,7 @@ class ExtractStore:
             _log.exception("The extraction failed")
             state.tasks = tuple(replace(t, status=FAILED, message=str(exc)) if t.status == RUNNING else t
                                 for t in state.tasks)
-            notice(self.shell.page, "error", tr("Extraction failed", "解包失败", "展開に失敗しました"), str(exc))
+            self.shell.notify("error", tr("Extraction failed", "解包失败", "展開に失敗しました"), str(exc))
             return
         finally:
             state.running = state.stopping = False
@@ -221,7 +220,7 @@ class ExtractStore:
             f"{result.success_count} of {result.total_count} extracted, {result.exported_count} result(s)",
             f"成功 {result.success_count} / {result.total_count}，共 {result.exported_count} 个结果",
             f"{result.success_count} / {result.total_count} 件成功、結果 {result.exported_count} 件")
-        notice(self.shell.page, "warning" if result.has_failures else "success",
+        self.shell.notify("warning" if result.has_failures else "success",
                tr("Extraction finished", "解包完成", "展開が完了しました"), state.summary)
 
     def stop(self) -> None:
@@ -283,9 +282,9 @@ class ExtractStore:
             await asyncio.to_thread(tool_install.install, progress)
         except Exception as exc:
             _log.exception("Could not install AssetStudio")
-            notice(self.shell.page, "error", tr("Download failed", "下载失败", "ダウンロードに失敗しました"), str(exc))
+            self.shell.notify("error", tr("Download failed", "下载失败", "ダウンロードに失敗しました"), str(exc))
         else:
-            notice(self.shell.page, "success", tr("AssetStudio is ready", "AssetStudio 已就绪", "AssetStudio の準備完了"))
+            self.shell.notify("success", tr("AssetStudio is ready", "AssetStudio 已就绪", "AssetStudio の準備完了"))
         finally:
             self.state.installing = None
 
@@ -329,7 +328,7 @@ class ExtractStore:
         except Exception as exc:
             _log.exception("Could not scan the Workshop")
             self.state.workshop = ()
-            notice(self.shell.page, "error", tr("Scan failed", "扫描失败", "スキャンに失敗しました"), str(exc))
+            self.shell.notify("error", tr("Scan failed", "扫描失败", "スキャンに失敗しました"), str(exc))
         finally:
             self.state.scanning = False
 

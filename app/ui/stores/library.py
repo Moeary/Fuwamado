@@ -18,7 +18,6 @@ from ...i18n import tr
 from ...paths import app_data_dir, received_dir
 from ...presentation import library_view
 from ...presentation.library_view import Query
-from ..services.notify import notice
 
 _log = logging.getLogger(__name__)
 
@@ -132,14 +131,13 @@ class LibraryStore:
         self._report(found, legacy, missing)
 
     def _report(self, found: int, legacy: int, missing: list[str]) -> None:
-        page = self.shell.page
         if missing:
-            notice(page, "warning", tr("Folder not available", "文件夹无法访问", "フォルダーを開けません"), "\n".join(missing))
+            self.shell.notify("warning", tr("Folder not available", "文件夹无法访问", "フォルダーを開けません"), "\n".join(missing))
             return
         details = tr(f"{legacy} Cubism 2 model(s) (.moc) cannot be played and are left out.",
                      f"另有 {legacy} 个 Cubism 2 模型（.moc）无法播放，未加入。",
                      f"Cubism 2 モデル（.moc）{legacy} 件は再生できないため除外しました。") if legacy else ""
-        notice(page, "warning" if legacy else "success",
+        self.shell.notify("warning" if legacy else "success",
                tr(f"Found {found} model(s)", f"找到 {found} 个模型", f"{found} 件のモデルが見つかりました"), details)
 
     # ── entries ──────────────────────────────────────────────────────────────

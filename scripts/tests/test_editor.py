@@ -1,5 +1,6 @@
 """The editor on the official samples: its stores are real, only the player is a stand-in."""
 import asyncio
+import gc
 import os
 import shutil
 import time
@@ -14,17 +15,18 @@ isolate()
 
 import flet as ft
 import flet_anim as anim
-from pages import PageCase
+from pages import SIZES, PageCase, place, walk
 
 from app.i18n import tr
 from app.spine import EditorSpine
 from app.studio.psd_tasks import COMPONENTS
 from app.ui import routes
 from app.ui.components.curve_editor import CurveEditor, Track
+from app.ui.layout import LayoutState
 from app.ui.stores.appearance import DONE, PAINT, WRITE_BACK, PsdExport
 from app.ui.stores.editor import READY
 from app.ui.stores.editor_spine import BONE, REGION, SETUP, SLOT, TRANSLATE
-from app.ui.stores.tasks import PARTS, TEXTURES
+from app.ui.stores.tasks import PARTS, TASKS, TEXTURES
 
 MODELS = Path(__file__).resolve().parents[2] / ".models"
 SPINEBOY = MODELS / "spine/3.8/spineboy/spineboy-pro.json"
@@ -179,6 +181,31 @@ class Live2DEditorTest(PageCase):
         doc.click_sheet(0.999, 0.999)
         self.assertEqual(doc.state.selection, ())
         self.assertEqual(doc.look.progress()[0], 1)
+
+    async def test_every_window_size(self):
+        """The player keeps its place in the page, or its process would start again."""
+        store, places = self.store, set()
+        for size in SIZES:
+            self.shell.state.layout = LayoutState(*size)
+            for task in TASKS:
+                store.set_task(task)
+                self.assertIn("Hiyori", await self.texts(), (size, task))
+                places.add(place(self.page.views[0], lambda c: c is store.player))
+            for opened in (False, True):
+                self.shell.show_panel(opened)
+                await self.texts()
+                places.add(place(self.page.views[0], lambda c: c is store.player))
+        store.set_task(TEXTURES)
+        await self.texts()
+        for size in ((400, 600), (900, 500), (900, 400)):
+            # Not kept in a variable: what the page has let go of must be free to go.
+            next(c.on_size_change for c in walk(self.page.views[0]) if isinstance(c, ft.Stack) and c.on_size_change)(
+                SimpleNamespace(width=size[0], height=size[1]))
+            await self.texts()
+            gc.collect()
+            self.assertIs(store.player.page, self.page, size)
+        self.assertEqual(len(places), 1, places)
+        self.assertNotIn(None, places)
 
     async def test_way_through_a_psd(self):
         """Export, paint, write back, compare: every step is drawn."""

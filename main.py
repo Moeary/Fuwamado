@@ -61,7 +61,7 @@ async def main(page: ft.Page) -> None:
     page.title = "Fuwamado"
     page.padding = 0
     width, height = (int(v) for v in args.viewport.lower().split("x"))
-    page.window.min_width, page.window.min_height = min(720, width), min(520, height)
+    page.window.min_width, page.window.min_height = min(400, width), min(480, height)
     page.window.width, page.window.height = width, height
     # Known to the client before the window changes, or it would not report the new size;
     # the shell takes over the handler.
