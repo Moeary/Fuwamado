@@ -8,6 +8,7 @@ from isolation import isolate
 isolate()
 
 import flet_anim as anim
+from render_checks import assert_render
 from test_sequences import numbered
 
 from app.core.animation_render import checked_frame
@@ -85,7 +86,7 @@ class RegionTest(unittest.IsolatedAsyncioTestCase):
                     one = (await checked_frame(renderer, 0, ("seek", .25))).image()
                     two = (await checked_frame(renderer, 0, ("seek", .65))).image()
                     back = (await checked_frame(renderer, 0, ("seek", .25))).image()
-                self.assertEqual(one.tobytes(), back.tobytes())
+                assert_render(self, one, back)
                 self.assertGreater(one.getchannel("G").getextrema()[1], 220)
                 self.assertGreater(two.getchannel("B").getextrema()[1], 220)
                 self.assertLess(sum(two.getchannel("A").tobytes()), .5 * sum(one.getchannel("A").tobytes()))

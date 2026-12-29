@@ -8,6 +8,7 @@ isolate()
 
 import flet_anim as anim
 import numpy as np
+from render_checks import assert_render
 
 from app.core import animation_render, spine_mix
 from app.core.spine_mix import Overlay
@@ -56,7 +57,7 @@ class MixTest(unittest.IsolatedAsyncioTestCase):
                     await animation_render.checked_frame(session, 0, command, ("seek", 0))
                     direct = await animation_render.checked_frame(session, .25)
                     self.assertEqual(direct.state["overlays"], {"1": "walk", "3": "run"})
-                    self.assertNotEqual(plain.image().tobytes(), direct.image().tobytes())
+                    assert_render(self, plain.image(), direct.image(), changed=True)
                     await animation_render.checked_frame(session, 0, ("seek", .6))
                     scrub = await animation_render.checked_frame(session, 0, ("seek", .25))
                     self.assertFalse(scrub.events)

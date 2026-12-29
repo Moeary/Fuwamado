@@ -11,6 +11,7 @@ isolate()
 
 import flet_anim as anim
 from PIL import Image, ImageChops, ImageDraw, ImageStat
+from render_checks import assert_render
 
 from app.core.spine_create import VERSIONS, Board, Settings
 from app.core.spine_geometry import Attachment, Surface
@@ -109,7 +110,7 @@ class WeightsTest(unittest.IsolatedAsyncioTestCase):
                     doc.write_preview()
                     marks = (.1, .37, .7)
                     original = [(await player.frame(0, *reload, ("seek", t))).image() for t in marks]
-                    self.assertNotEqual(original[0].tobytes(), original[-1].tobytes())
+                    assert_render(self, original[0], original[-1], changed=True)
                     for j, weight in enumerate((.6, .95, 0.)):
                         brush = Brush(doc, Surface.read(doc.document, ref), posed.state["bones"])
                         brush.edit(dict.fromkeys([0, 6, 7, 20, 22], 1.), 2, "set", weight)

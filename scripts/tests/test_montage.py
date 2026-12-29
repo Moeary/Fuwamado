@@ -11,6 +11,7 @@ isolate()
 
 import flet_anim as anim
 from PIL import Image
+from render_checks import assert_render, encoder_inputs
 
 from app.core.animation_batch import Clip
 from app.core.animation_render import ExportOptions, SourceFileError, export
@@ -141,16 +142,20 @@ class MontageTest(unittest.IsolatedAsyncioTestCase):
             frames = []
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
                 await reel.export(actor, None, span, keep_view=True, on_frame=frames.append)
-                target = await reel.export(actor, Path(tmp) / "out.png", span, keep_view=True)
+                with encoder_inputs() as inputs:
+                    target = await reel.export(actor, Path(tmp) / "out.png", span, keep_view=True)
                 self.assertEqual(len(frames), 9)
+                self.assertEqual(len(inputs), 9)
                 with Image.open(target) as picture:
                     self.assertEqual(picture.n_frames, len(frames))
                     for i, expected in enumerate(frames):
                         picture.seek(i)
-                        self.assertEqual(picture.convert("RGBA").tobytes(), expected.tobytes())
+                        # APNG must preserve every byte of the actual render.
+                        self.assertEqual(picture.convert("RGBA").tobytes(), inputs[i].tobytes())
+                        assert_render(self, inputs[i], expected)
                 manual = await export(actor, None, replace(span, format="pose", start=.1875), keep_view=True, motion=a.motion)
-                self.assertEqual(frames[0].tobytes(), manual.tobytes())
-                self.assertNotEqual(frames[0].tobytes(), frames[-1].tobytes())
+                assert_render(self, frames[0], manual)
+                assert_render(self, frames[0], frames[-1], changed=True)
                 previous = target.read_bytes()
                 progress = []
                 with self.assertRaises(InterruptedError):

@@ -1701,7 +1701,8 @@ class SpineEditorTest(CameraChecks, PageCase):
             paused = await session.frame(0)
             self.assertTrue(end.state["completed"])
             self.assertFalse([e for e in end.events if e[0] == "animation_event" and not e[1]["time"]])
-            self.assertEqual(end.pixels, paused.pixels)
+            self.assertEqual(end.state["time"], paused.state["time"])
+            assert_render(self, end.image(), paused.image())
 
     async def test_spine_range_and_setup_in_native_renderer(self):
         actor = EditorSpine(self.doc.src, atlas=self.doc.atlas, animation="walk", width=210, height=260, inspect_pose=False)

@@ -13,6 +13,7 @@ isolate()
 
 import flet_anim as anim
 from PIL import Image
+from render_checks import assert_render, encoder_inputs
 
 from app.core.animation_batch import Clip
 from app.core.animation_render import ExportOptions, Inspection, ScrubSession, SourceFileError
@@ -220,13 +221,17 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
         options = ExportOptions("apng", *cast.size, fps=10., end=.8)
         with tempfile.TemporaryDirectory() as tmp:
             preview = await cast.export(actor, None, replace(options, inspect=Inspection(4)))
-            movie = await cast.export(actor, Path(tmp) / "mixed.apng", options)
+            with encoder_inputs() as inputs:
+                movie = await cast.export(actor, Path(tmp) / "mixed.apng", options)
+            self.assertEqual(len(inputs), 8)
             with Image.open(movie) as out:
                 self.assertEqual(out.n_frames, 8)
                 first = out.convert("RGBA")
                 self.assertIsNone(first.crop((160, 0, 256, 144)).getbbox())
-                out.seek(4)
-                self.assertEqual(out.convert("RGBA").tobytes(), preview.tobytes())
+                for i, frame in enumerate(inputs):
+                    out.seek(i)
+                    self.assertEqual(out.convert("RGBA").tobytes(), frame.tobytes())
+                assert_render(self, inputs[4], preview)
                 self.assertTrue(preview.crop((0, 0, 96, 144)).getbbox())
                 self.assertTrue(preview.crop((160, 0, 256, 144)).getbbox())
             texture = next(live.parent.rglob("*.png"))

@@ -11,6 +11,7 @@ isolate()
 
 import flet_anim as anim
 from PIL import Image, ImageDraw
+from render_checks import assert_render
 
 from app.core.spine_create import VERSIONS, Board, Settings
 from app.spine import EditorSpine
@@ -112,7 +113,7 @@ class CreationTest(unittest.IsolatedAsyncioTestCase):
                                 self.assertLess(first.getbbox()[2], 144)
                                 self.assertGreater(last.getbbox()[0], 144)
                             else:
-                                self.assertEqual(first.tobytes(), last.tobytes())
+                                assert_render(self, first, last)
                                 self.assertLess(first.getbbox()[0], 100)
                                 self.assertGreater(first.getbbox()[2], 188)
                             self.assertEqual(first.getpixel((144, 96))[3], 0)

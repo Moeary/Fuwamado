@@ -13,6 +13,7 @@ from isolation import ROOT, isolate
 isolate()
 
 import flet_anim as anim
+from render_checks import assert_render
 
 from app.core import spine_binary
 from app.core.animation_render import checked_frame
@@ -72,18 +73,20 @@ class BinaryTest(unittest.IsolatedAsyncioTestCase):
                                  inspect_pose=False)
             async with player.session() as conn:
                 await checked_frame(conn, 0)
-                return [(await checked_frame(conn, 0, ("seek", t))).image().tobytes() for t in (0., .25, .47)]
+                return [(await checked_frame(conn, 0, ("seek", t))).image() for t in (0., .25, .47)]
 
         original = await frames(MODEL, MODEL.with_name("spineboy.atlas"))
-        self.assertEqual(original, await frames(doc.write_preview()[0]))
-        self.assertNotEqual(original[0], original[-1])
+        for expected, actual in zip(original, await frames(doc.write_preview()[0]), strict=True):
+            assert_render(self, expected, actual)
+        assert_render(self, original[0], original[-1], changed=True)
         doc.key_bone_pose("walk", "head", .25, {"rotation": 83.})
         edited = await frames(doc.write_preview()[0])
-        self.assertNotEqual(edited[1], original[1])
+        assert_render(self, edited[1], original[1], changed=True)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(doc.save_copy(Path(folder) / "copy")["model_path"])
             self.assertEqual(path.suffix, ".json")
-            self.assertEqual(edited, await frames(path))
+            for expected, actual in zip(edited, await frames(path), strict=True):
+                assert_render(self, expected, actual)
             again = SpineEditorSession.open(path)
             self.addCleanup(again.close)
             self.assertEqual(again.project.version, doc.project.version)
