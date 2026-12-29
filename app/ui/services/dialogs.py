@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 import flet as ft
 
@@ -10,12 +11,24 @@ from ..theme import palette_for, text_style
 from ..tokens import TYPE, Size, Space
 
 
-def dialog_open(page: ft.Page) -> bool:
-    """Flet routes both show_dialog and use_dialog through this stack, including snack bars."""
+def _active(page: ft.Page):
+    """Notifications share Flet's stack but do not own the user's next Cancel or Apply."""
     stack = getattr(getattr(page, "_dialogs", None), "controls", ())
-    return isinstance(stack, (list, tuple)) and any(
-        dialog.open and not isinstance(dialog, ft.SnackBar) for dialog in stack
-    )
+    if isinstance(stack, (list, tuple)):
+        return next((d for d in reversed(stack) if d.open and not isinstance(d, ft.SnackBar)), None)
+    return None
+
+
+def dialog_open(page: ft.Page) -> bool:
+    return _active(page) is not None
+
+
+def dismiss_dialog(page: ft.Page, dialog=None) -> None:
+    """Close a specific modal, or the uppermost tool, including under an open save notification."""
+    target = _active(page) if dialog is None else dialog
+    if target is not None and target.open:
+        target.open = False
+        target.update()
 
 
 def _cancel_label() -> str:
@@ -32,7 +45,7 @@ async def confirm(page: ft.Page, title: str, message: str, *, confirm_label: str
     def done(value: bool) -> None:
         if not answer.done():
             answer.set_result(value)
-        page.pop_dialog()
+        dismiss_dialog(page)
 
     palette = palette_for(page)
     body: list[ft.Control] = [ft.Text(message, style=text_style(TYPE.body))]
@@ -56,7 +69,8 @@ async def confirm(page: ft.Page, title: str, message: str, *, confirm_label: str
     return await answer
 
 
-async def prompt_text(page: ft.Page, title: str, label: str, *, confirm_label: str, value: str = "") -> str | None:
+async def prompt_text(page: ft.Page, title: str, label: str, *, confirm_label: str, value: str = "",
+                      validate: Callable[[str], str] | None = None) -> str | None:
     """The entered text, or ``None`` when cancelled."""
 
     loop = asyncio.get_running_loop()
@@ -64,9 +78,14 @@ async def prompt_text(page: ft.Page, title: str, label: str, *, confirm_label: s
     field = ft.TextField(label=label, value=value, autofocus=True)
 
     def done(result: str | None) -> None:
-        if not answer.done():
-            answer.set_result(result)
-        page.pop_dialog()
+        if answer.done():
+            return
+        if result is not None and validate and (error := validate(result)):
+            field.error = error
+            field.update()
+            return
+        answer.set_result(result)
+        dismiss_dialog(page)
 
     field.on_submit = lambda _e: done(field.value or "")
     dialog = ft.AlertDialog(
@@ -81,6 +100,24 @@ async def prompt_text(page: ft.Page, title: str, label: str, *, confirm_label: s
     )
     page.show_dialog(dialog)
     return await answer
+
+
+async def prompt_time(page: ft.Page, seconds: float, duration: float) -> float | None:
+    """Keep the dialog open and preserve the draft on an invalid time."""
+    def validate(text):
+        try:
+            if 0 <= float(text) <= duration:
+                return ""
+        except ValueError:
+            pass
+        return tr(f"Enter a time between 0 and {duration:g} s.", f"请输入 0 至 {duration:g} 秒之间的时间。",
+                  f"0～{duration:g} 秒の時刻を入力してください。")
+
+    answer = await prompt_text(page, tr("Go to time", "定位到指定时间", "指定した時刻に移動"),
+                               tr("Seconds", "秒", "秒") + f"  (0 – {duration:g})",
+                               confirm_label=tr("Go", "定位", "移動"), value=str(min(round(seconds, 6), duration)),
+                               validate=validate)
+    return float(answer) if answer is not None else None
 
 
 def component_content(component, *args, **kwargs) -> ft.Control:

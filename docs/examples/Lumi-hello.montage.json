@@ -1,0 +1,39 @@
+{
+  "format": "Fuwamado.Montage",
+  "version": 1,
+  "takes": [
+    {
+      "motion": "idle",
+      "start": 0.0,
+      "end": 1.25,
+      "speed": 1.0,
+      "reverse": false,
+      "transition": "cut",
+      "overlap": 0.0,
+      "mute": false,
+      "gain": 1.0
+    },
+    {
+      "motion": "wave",
+      "start": 0.0,
+      "end": 1.6,
+      "speed": 1.0,
+      "reverse": false,
+      "transition": "dissolve",
+      "overlap": 0.2,
+      "mute": false,
+      "gain": 1.0
+    },
+    {
+      "motion": "idle",
+      "start": 1.95,
+      "end": 3.2,
+      "speed": 1.0,
+      "reverse": false,
+      "transition": "dissolve",
+      "overlap": 0.2,
+      "mute": false,
+      "gain": 1.0
+    }
+  ]
+}

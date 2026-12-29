@@ -1,4 +1,4 @@
-"""The settings file: ``settings.json`` in the data folder.
+"""Small global preferences in ``config.json`. The library and playback data live in SQLite.
 
 ``app_config.get(key)`` returns the saved value when it has the type of the
 default in ``DEFAULTS``, the default otherwise, so a damaged or older file
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ DEFAULTS: dict[str, Any] = {
     "theme_mode": "auto",
     "text_scale": 1.0,
     "library_sort": "name",
+    "restore_desktop": False,
+    "remember_playback": True,
     "render_fps": 60,
     "render_scale": 1.5,  # 2.0 halves the frame rate of a full-size stage (measured on an M5)
     "backdrop": "theme",
@@ -79,7 +82,7 @@ elif edition.in_browser():
 CHOICES: dict[str, tuple] = {
     "language": LANGUAGES,
     "theme_mode": THEME_MODES,
-    "library_sort": ("name", "recent", "added"),
+    "library_sort": ("name", "recent", "added", "frequent"),
     "text_scale": TEXT_SCALES,
     "render_fps": RENDER_FPS,
     "render_scale": RENDER_SCALES,
@@ -97,17 +100,23 @@ class Settings:
 
     @property
     def path(self) -> Path:
-        return self._path or app_data_dir() / "settings.json"
+        return self._path or app_data_dir() / "config.json"
 
     def _load(self) -> dict[str, Any]:
         if self._values is None:
+            source = self.path
+            legacy = source.with_name("settings.json")
+            if source.name == "config.json" and not source.exists() and legacy.is_file():
+                source = legacy
             try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
+                data = json.loads(source.read_text(encoding="utf-8-sig"))
                 self._values = data if isinstance(data, dict) else {}
+                if source != self.path and isinstance(data, dict):
+                    self._save()  # the old file remains usable by the previous release
             except FileNotFoundError:
                 self._values = {}
             except (OSError, ValueError):
-                _log.warning("Could not read %s, using the defaults", self.path, exc_info=True)
+                _log.warning("Could not read %s, using the defaults", source, exc_info=True)
                 self._values = {}
         return self._values
 
@@ -133,13 +142,22 @@ class Settings:
             values[key] = value
             self._save()
 
+    def migrated(self, key: str, expected) -> None:
+        """Remove a legacy preference only after the same content has been committed to SQLite."""
+        with self._lock:
+            values = self._load()
+            if key in values and values[key] == expected:
+                del values[key]
+                self._save()
+
     def _save(self) -> None:
         """Written beside the file and moved over it, so a crash never leaves half a file."""
-        part = self.path.with_name(self.path.name + ".tmp")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            part.write_text(json.dumps(self._values, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            os.replace(part, self.path)
+            with tempfile.TemporaryDirectory(dir=self.path.parent, prefix=".config-") as folder:
+                part = Path(folder) / "config.json"
+                part.write_text(json.dumps(self._values, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                os.replace(part, self.path)
         except OSError:
             _log.warning("Could not save %s", self.path, exc_info=True)
 

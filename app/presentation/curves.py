@@ -37,10 +37,10 @@ def handles(frame: dict, following: dict, channel: str) -> tuple[tuple[float, fl
 def value_at(frames: Sequence[dict], channel: str, time: float) -> float | None:
     if not frames:
         return None
-    if time <= frames[0]["time"]:
-        return frames[0][channel]
     for frame, following in zip(frames, frames[1:], strict=False):
-        if time < following["time"]:
+        if time < following["time"] - 1e-9:
+            if time <= frame["time"] + 1e-9 and frame.get("interpolation") != INVERSE_STEPPED:
+                return frame[channel]
             return _between(frame, following, channel, time)
     return frames[-1][channel]
 
@@ -59,14 +59,59 @@ def _between(frame: dict, following: dict, channel: str, time: float) -> float:
     if height == 0:
         return frame[channel]
     end = (following[channel] - frame[channel]) / height
+    if frame.get("bezier_free"):
+        # Spine scans its ten line segments in order, including on a curve
+        # whose time coordinate doubles back. A monotone inverse would skip a branch.
+        x, y = 0., 0.
+        for i in range(1, 11):
+            u = _bezier(0., x1, x2, 1., i / 10)
+            v = _bezier(0., y1, y2, end, i / 10)
+            if u >= part and u > x:
+                return frame[channel] + height * (y + (v - y) * (part - x) / (u - x))
+            x, y = u, v
+        return following[channel]
+    return frame[channel] + height * _bezier(0.0, y1, y2, end, _parameter_at(x1, x2, part))
+
+
+def sample_times(frame, following, fields):
+    """Knots of the runtime approximation for a nonmonotone Spine segment."""
+    times = set()
+    span = following["time"] - frame["time"]
+    for field in fields:
+        x1, _, x2, _ = frame["bezier"][field]
+        previous = high = 0.
+        for i in range(1, 11):
+            x = _bezier(0., x1, x2, 1., i / 10)
+            if x > high:
+                if previous < high and high:
+                    times.add(high + min(1e-4, (x - high) * .5))
+                high = x
+                times.add(high)
+            previous = x
+    result, previous = [], frame["time"]
+    for t in sorted(frame["time"] + x * span for x in times if 0. < x < 1.):
+        # Playback times are floats in the SDK. Avoid two keys rounding to one.
+        if min(t - previous, following["time"] - t) > 2e-7 * max(1., abs(t)):
+            result.append(t)
+            previous = t
+    return result
+
+
+def _parameter_at(x1: float, x2: float, part: float) -> float:
+    """Invert the monotone time coordinate of a cubic segment."""
+    if x1 == 1 / 3 and x2 == 2 / 3:
+        return part
     low, high = 0.0, 1.0
-    for _ in range(24):  # the time of a Bezier only grows, so halving finds its parameter
+    for _ in range(32):
         middle = (low + high) / 2
-        if _bezier(0.0, x1, x2, 1.0, middle) < part:
+        x = _bezier(0.0, x1, x2, 1.0, middle)
+        if x == part:
+            return middle
+        if x < part:
             low = middle
         else:
             high = middle
-    return frame[channel] + height * _bezier(0.0, y1, y2, end, low)
+    return (low + high) / 2
 
 
 def _bezier(a: float, b: float, c: float, d: float, t: float) -> float:
@@ -78,20 +123,72 @@ def index_at(frames: Sequence[dict], time: float) -> int | None:
     return next((i for i, f in enumerate(frames) if abs(f["time"] - time) < SAME_TIME), None)
 
 
-def put(frames: Sequence[dict], time: float, values: dict[str, float]) -> tuple[Frames, int]:
+def _split_segment(start: dict, key: dict, end: dict, channel: str) -> None:
+    """Split the actual cubic at the playhead, retaining its endpoint tangents."""
+    x1, _, x2, _ = start.get("bezier", {}).get(channel, EASE)
+    t = _parameter_at(x1, x2, (key["time"] - start["time"]) / (end["time"] - start["time"]))
+
+    def mix(a, b):
+        return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+
+    # de Casteljau subdivision. If the author supplied a different value,
+    # move just the two handles next to the new key by the same amount.
+    p, q = handles(start, end, channel)
+    left = mix((start["time"], start[channel]), p)
+    center = mix(p, q)
+    right = mix(q, (end["time"], end[channel]))
+    incoming, outgoing = mix(left, center), mix(center, right)
+    dy = key[channel] - mix(incoming, outgoing)[1]
+    incoming = incoming[0], incoming[1] + dy
+    outgoing = outgoing[0], outgoing[1] + dy
+    for a, b, first, second in ((start, key, left, incoming), (key, end, outgoing, right)):
+        width = b["time"] - a["time"]
+        height = b[channel] - a[channel]
+        if abs(height) <= 1e-12:
+            height = 1.0
+            a.setdefault("bezier_value_scale", {})[channel] = height
+        elif "bezier_value_scale" in a:
+            a["bezier_value_scale"].pop(channel, None)
+        a.setdefault("bezier", {})[channel] = [
+            max(0.0, min(1.0, (first[0] - a["time"]) / width)), (first[1] - a[channel]) / height,
+            max(0.0, min(1.0, (second[0] - a["time"]) / width)), (second[1] - a[channel]) / height,
+        ]
+
+
+def _split_shared(before, new, after, channels) -> None:
+    """Subdivide Spine 3.8's single normalized easing curve even if one axis is flat."""
+    channel = next(iter(channels))
+    control = before.get("bezier", {}).get(channel, EASE)
+    start = {"time": before["time"], "value": 0.0, "interpolation": BEZIER, "bezier": {"value": control}}
+    end = {"time": after["time"], "value": 1.0}
+    key = {"time": new["time"], "value": _between(start, end, "value", new["time"])}
+    _split_segment(start, key, end, "value")
+    for frame, part in ((before, start), (new, key)):
+        frame["bezier"] = {c: list(part["bezier"]["value"]) for c in channels}
+        frame["bezier_shared"] = True
+
+
+def put(frames: Sequence[dict], time: float, values: dict[str, float], *, exact: bool = False) -> tuple[Frames, int]:
     """Key ``values`` at ``time``; a key already there changes and keeps its curve."""
     result = copy.deepcopy(list(frames))
-    if (index := index_at(result, time)) is not None:
+    index = next((i for i, f in enumerate(result) if f["time"] == time), None) if exact else index_at(result, time)
+    if index is not None:
         result[index].update(values)
         return result, index
     index = sum(f["time"] < time for f in result)
     before = result[index - 1] if index else None
     kind = before.get("interpolation", LINEAR) if before else LINEAR
     result.insert(index, {"time": time, **values, "interpolation": kind})
-    if before is not None and kind == BEZIER:  # its handles were made for a longer segment
-        for frame in result[index - 1:index + 1]:
-            frame.pop("bezier", None)
-            frame.pop("bezier_value_scale", None)
+    if before is not None and kind == BEZIER:
+        if index + 1 < len(result):
+            if before.get("bezier_shared"):
+                _split_shared(before, result[index], result[index + 1], values)
+            else:
+                for channel in values:
+                    _split_segment(before, result[index], result[index + 1], channel)
+        else:
+            before.pop("bezier", None)
+            before.pop("bezier_value_scale", None)
     return result, index
 
 
@@ -121,6 +218,7 @@ def interpolate(frames: Sequence[dict], index: int, kind: str) -> Frames:
     if kind != BEZIER:
         result[index].pop("bezier", None)
         result[index].pop("bezier_value_scale", None)
+        result[index].pop("bezier_free", None)
     return result
 
 
@@ -131,7 +229,8 @@ def move_handle(frames: Sequence[dict], index: int, channel: str, which: int, ti
     points = list(frame.get("bezier", {}).get(channel, EASE))
     scale = scale_of(frame, following, channel)
     x = max(0.0, min(1.0, (time - frame["time"]) / (following["time"] - frame["time"])))
-    x = min(x, points[2]) if which == 0 else max(x, points[0])  # the first one never passes the second
+    if not frame.get("bezier_free"):
+        x = min(x, points[2]) if which == 0 else max(x, points[0])  # the first one never passes the second
     points[2 * which] = x
     if scale:
         points[2 * which + 1] = (value - frame[channel]) / scale

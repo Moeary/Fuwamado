@@ -31,9 +31,11 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from importlib import metadata
 from pathlib import Path
+from urllib.parse import quote
 
 import wasm_native
 import web_fonts
+from anim_package import stage_example
 from flet_cli.utils.pyodide import ensure_pyodide
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,7 +71,9 @@ def copy_pure(name: str, target: Path) -> None:
     """The files of an installed package. A compiled speed-up is left out; psd-tools has the same code in Python."""
     for item in metadata.distribution(name).files or ():
         path = item.as_posix()
-        if ".." in path or "__pycache__" in path or re.search(r"\.(so|pyd|dylib|cpp|c|pyx)$", path):
+        if ".." in path or "__pycache__" in path or re.search(r"\.(so|pyd|dylib|dll|exe|cpp|c|pyx)$", path, re.I):
+            continue
+        if path.startswith(("flet_anim/_runtimes/", "flet_anim/_samples/", "flet_anim/live2d/native/", "flet_anim/spine/native/")):
             continue
         output = target / path
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +106,7 @@ def stage(version: str, live2d: bool = False) -> list[Path]:
     packages.mkdir(parents=True)
     shutil.copy2(ROOT / "main.py", STAGE)
     shutil.copytree(ROOT / "app", STAGE / "app", ignore=skip)
+    stage_example(STAGE)
     shutil.copytree(wasm_native.WASM / "spine", STAGE / "native/spine")
     shutil.copytree(wasm_native.WASM / "converter", STAGE / "native/converter")
     if live2d:
@@ -139,6 +144,65 @@ def audit(live2d: bool = False) -> None:
         raise SystemExit(f"These files cannot run in a browser: {found[:5]}")
 
 
+def unused_renderer(name: str) -> bool:
+    """Flet selects CanvasKit. Keep both its Chromium and general browser variants."""
+    return (name in ("main.dart.mjs", "main.dart.wasm")
+            or name.startswith(("canvaskit/skwasm", "canvaskit/wimp", "canvaskit/webparagraph/"))
+            or name.endswith((".map", ".symbols")))
+
+
+def offline_site(site: Path) -> None:
+    """Make the static edition installable under its own URL, including on a subpath."""
+    manifest = site / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data.update(id="./", start_url="./", scope="./", orientation="any", theme_color="#2B66AB", background_color="#F6F7F9")
+    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Flet also copies Pyodide's command-line launchers, irrelevant in a browser.
+    for name in ("python", "python.exe", "python.bat", "python_cli_entry.mjs"):
+        (site / "pyodide" / name).unlink(missing_ok=True)
+    # The stock Flutter worker unregisters itself and reloads the page.
+    bootstrap = site / "flutter_bootstrap.js"
+    loader, count = re.subn(r"(?m)^[ \t]*serviceWorkerSettings:[ \t]*\{[^{}]*\},[ \t]*(?:\n|$)", "",
+                            bootstrap.read_text(encoding="utf-8"))
+    if count != 1:
+        raise SystemExit("Check Flutter's service worker registration before building the offline site")
+    bootstrap.write_text(loader, encoding="utf-8")
+    index = site / "index.html"
+    page = index.read_text(encoding="utf-8")
+    if 'flet.webRenderer="canvaskit"' in page and "flutterConfig.renderer = flet.webRenderer" in loader:
+        # Bundling the unused renderers also makes the offline installer fetch them.
+        for path in site.rglob("*"):
+            if path.is_file() and unused_renderer(path.relative_to(site).as_posix()):
+                path.unlink()
+    page = page.replace("</head>", """  <meta name="theme-color" content="#2B66AB">
+  <script>
+    if (window.isSecureContext && 'serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register(new URL('flutter_service_worker.js', document.baseURI))
+          .catch(error => console.warn('Offline storage unavailable', error));
+      });
+    }
+  </script>
+</head>""")
+    index.write_text(page, encoding="utf-8")
+    cache_assets(site)
+
+
+def cache_assets(site: Path) -> None:
+    """Pin the installation to the contents of this site, including the cache script."""
+    worker = site / "flutter_service_worker.js"
+    template = Path(__file__).with_name("offline.js").read_text(encoding="utf-8")
+    revision = hashlib.sha256(template.encode())
+    files = []
+    for entry in sorted(site.rglob("*")):
+        if entry.is_file() and entry != worker and entry.suffix not in (".map", ".symbols"):
+            name = entry.relative_to(site).as_posix()
+            files.append(quote(name))  # some Flutter font filenames contain literal percent escapes
+            revision.update(name.encode())
+            revision.update(hashlib.sha256(entry.read_bytes()).digest())
+    worker.write_text(template.replace("__REVISION__", revision.hexdigest()).replace("__FILES__", json.dumps(files)), encoding="utf-8")
+
+
 def publish(base_url: str, later: list[Path]) -> None:
     command = [sys.executable, "-c", "from flet.cli import main; main()", "publish", str(STAGE), "--distpath", str(SITE),
                "--python-version", PYTHON, "--no-cdn", "--app-name", "Fuwamado", "--app-short-name", "Fuwamado",
@@ -160,6 +224,7 @@ def publish(base_url: str, later: list[Path]) -> None:
     (SITE / "packages").mkdir()
     for wheel in later:
         shutil.copy2(wheel, SITE / "packages" / f"{wheel.name.split('-')[0]}.zip")
+    offline_site(SITE)
 
 
 def main() -> None:

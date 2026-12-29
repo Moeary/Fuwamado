@@ -18,8 +18,10 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
+from app.studio import camera, spine_order
+from app.studio.spine_order import decode_draw_order, encode_draw_order
 from app.studio.animation_editing import (
-    AnimationEditingError, AnimationEditingProject, _duration, _number, _rename_directory,
+    AnimationEditingError, AnimationEditingProject, INHERIT_MODES, _duration, _number, _rename_directory,
     create_animation_project,
 )
 
@@ -38,58 +40,87 @@ def clone_json(value: Any) -> Any:
     return json.loads(json.dumps(value, ensure_ascii=False))
 
 
-def decode_draw_order(frame: dict, setup: list[str]) -> list[str]:
-    """Decode Spine's sparse offsets against the *original* setup slot indices."""
-    order: list[str | None] = [None] * len(setup)
-    unchanged = []
-    cursor = 0
-    for offset in frame.get("offsets", []):
-        if not isinstance(offset, dict) or offset.get("slot") not in setup:
-            raise AnimationEditingError("Draw order references an unknown slot.")
-        index = setup.index(offset["slot"])
-        delta = offset.get("offset", 0)
-        if isinstance(delta, bool) or not isinstance(delta, int) or index < cursor:
-            raise AnimationEditingError("Draw order offsets must follow setup slot order.")
-        while cursor < index:
-            unchanged.append(setup[cursor])
-            cursor += 1
-        target = cursor + delta
-        if not 0 <= target < len(setup) or order[target] is not None:
-            raise AnimationEditingError("Draw order offset is outside the slot list or overlaps another slot.")
-        order[target] = setup[cursor]
-        cursor += 1
-    unchanged.extend(setup[cursor:])
-    for index in range(len(order) - 1, -1, -1):
-        if order[index] is None:
-            order[index] = unchanged.pop()
-    return list(order)
+def _last_time(data) -> float:
+    """Read only the last item of each ordered timeline, skipping vertex arrays."""
+    if isinstance(data, list):
+        if data and isinstance(data[-1], dict) and "keys" in data[-1]:
+            return max((_last_time(slot) for slot in data), default=0.)
+        return data[-1].get("time", 0.) if data and isinstance(data[-1], dict) else 0.
+    if isinstance(data, dict):
+        return max((_last_time(track) for track in data.values()), default=0.)
+    return 0.
 
 
-def encode_draw_order(order: list[str], setup: list[str]) -> list[dict]:
-    if len(order) != len(setup) or set(order) != set(setup):
-        raise AnimationEditingError("Draw order must contain every slot exactly once.")
-    # Encoding every setup slot avoids sparse-offset ambiguity and keeps the
-    # runtime's required original-index ordering regardless of the new order.
-    return [{"slot": slot, "offset": order.index(slot) - index} for index, slot in enumerate(setup)]
+def _hold_key(frames: list[dict], duration: float) -> dict:
+    last = frames[-1] if frames else {}
+    return {**{k: v for k, v in last.items() if k not in ("curve", "c2", "c3", "c4")}, "time": duration}
 
 
-def _controls(values: Any) -> list[float]:
+def playback_document(document: dict, settings: dict) -> tuple[dict, dict]:
+    """Spine derives duration from keys. Materialize trailing holds only for runtime copies."""
+    motions = dict(document.get("animations", {}))
+    holds = {}
+    for name, motion in motions.items():
+        if "draworder" in motion and "drawOrder" not in motion:
+            motion = motions[name] = dict(motion)
+            motion["drawOrder"] = motion.pop("draworder")
+        duration = settings.get(name, {}).get("duration", 0)
+        if not duration or _last_time(motion) >= duration:
+            continue
+        bones = dict(motion.get("bones", {}))
+        # Prefer a property already animated to avoid masking lower tracks in a mix.
+        bone, channel = next(((b, c) for b in bones for c in bones[b] if c in BONE_FIELDS),
+                             (document["bones"][0]["name"], "rotate"))
+        channels = dict(bones.get(bone, {}))
+        frames = channels.get(channel, [])
+        key = _hold_key(frames, duration)
+        holds[name] = {"bone": bone, "channel": channel, "index": len(frames), "key": key,
+                       "created_bones": "bones" not in motion, "created_bone": bone not in bones}
+        channels[channel] = [*frames, key]
+        bones[bone] = channels
+        motions[name] = {**motion, "bones": bones}
+    return ({**document, "animations": motions} if holds or motions != document.get("animations", {}) else document), holds
+
+
+def remove_playback_hold(motion: dict, hold: dict, duration: float) -> None:
+    """Keep keys edited externally, even if their project sidecar still lists a hold."""
+    if not isinstance(hold, dict):
+        return
+    bone, channel = hold.get("bone"), hold.get("channel")
+    if not isinstance(bone, str) or not isinstance(channel, str) or channel not in BONE_FIELDS:
+        return
+    bones = motion.get("bones", {})
+    tracks = bones.get(bone, {})
+    frames = tracks.get(channel)
+    if not (isinstance(frames, list) and frames and hold.get("index") == len(frames) - 1
+            and frames[-1] == hold.get("key") == _hold_key(frames[:-1], duration)):
+        return
+    frames.pop()
+    if not frames:
+        tracks.pop(channel)
+    if not tracks and hold.get("created_bone"):
+        bones.pop(bone)
+    if not bones and hold.get("created_bones"):
+        motion.pop("bones")
+
+
+def _controls(values: Any, *, imported=False) -> list[float]:
     if not isinstance(values, (list, tuple)) or len(values) != 4:
         raise AnimationEditingError("Bezier control points must contain four coordinates.")
     result = [_number(value, "Bezier control") for value in values]
-    if not 0 <= result[0] <= result[2] <= 1:
+    if not imported and not 0 <= result[0] <= result[2] <= 1:
         raise AnimationEditingError("Bezier time controls must satisfy 0 <= cx1 <= cx2 <= 1.")
     return result
 
 
-def decode_bone_track(raw: list[dict], channel: str, version: str) -> list[dict]:
-    """Normalize 3.8 shared curves and 4.0 absolute per-value curves."""
-    fields = BONE_FIELDS[channel]
+def decode_bone_track(raw: list[dict], channel: str, version: str, *, fields=None) -> list[dict]:
+    """Normalize 3.8 shared curves and 4.x absolute per-value curves."""
+    fields = fields or BONE_FIELDS[channel]
     frames = copy.deepcopy(raw)
     for frame in frames:
         frame.setdefault("time", 0.0)
         if channel == "rotate":
-            frame["angle"] = frame.pop("value", 0.0) if version.startswith("4.0.") else frame.get("angle", 0.0)
+            frame["angle"] = frame.pop("value", 0.0) if version.startswith("4.") else frame.get("angle", 0.0)
         for field in fields:
             frame.setdefault(field, 1.0 if channel.startswith("scale") else 0.0)
     for index, frame in enumerate(frames):
@@ -103,9 +134,11 @@ def decode_bone_track(raw: list[dict], channel: str, version: str) -> list[dict]
             controls = list(curve) if isinstance(curve, list) else numeric_controls
             frame["bezier"] = {field: list(controls) for field in fields}
             frame["bezier_shared"] = True
+            if not 0 <= controls[0] <= controls[2] <= 1:
+                frame["bezier_free"] = True
             continue
         if not isinstance(curve, list) or len(curve) < len(fields) * 4:
-            raise AnimationEditingError("Spine 4.0 curve is missing per-value control points.")
+            raise AnimationEditingError("Spine 4.x curve is missing per-value control points.")
         dt = float(next_frame["time"]) - float(frame["time"])
         bezier, scales = {}, {}
         for field_index, field in enumerate(fields):
@@ -118,13 +151,17 @@ def decode_bone_track(raw: list[dict], channel: str, version: str) -> list[dict]
             if abs(dy) <= 1e-12:
                 scales[field] = scale
         frame["bezier"] = bezier
+        # Official Spine exports can place handles outside the key interval.
+        # Preserve them when an unrelated key or value is edited.
+        if any(not 0 <= c[0] <= c[2] <= 1 for c in bezier.values()):
+            frame["bezier_free"] = True
         if scales:
             frame["bezier_value_scale"] = scales
     return frames
 
 
-def encode_bone_track(frames: list[dict], channel: str, version: str, duration: float) -> list[dict]:
-    fields = BONE_FIELDS[channel]
+def encode_bone_track(frames: list[dict], channel: str, version: str, duration: float, *, fields=None) -> list[dict]:
+    fields = fields or BONE_FIELDS[channel]
     result = []
     last = -1.0
     for index, raw in enumerate(frames):
@@ -140,6 +177,7 @@ def encode_bone_track(frames: list[dict], channel: str, version: str, duration: 
         bezier = frame.pop("bezier", {})
         scales = frame.pop("bezier_value_scale", {})
         frame.pop("bezier_shared", None)
+        imported = frame.pop("bezier_free", False)
         for key in ("curve", "c2", "c3", "c4"):
             frame.pop(key, None)
         if interpolation == "stepped":
@@ -147,7 +185,7 @@ def encode_bone_track(frames: list[dict], channel: str, version: str, duration: 
         elif interpolation == "bezier" and index + 1 < len(frames):
             next_frame = frames[index + 1]
             if version.startswith("3.8."):
-                controls = [_controls(bezier.get(field, [0.25, 0.25, 0.75, 0.75])) for field in fields]
+                controls = [_controls(bezier.get(field, [0.25, 0.25, 0.75, 0.75]), imported=imported) for field in fields]
                 if any(control != controls[0] for control in controls[1:]):
                     raise AnimationEditingError("Spine 3.8 shares one interpolation curve across both values.")
                 frame["curve"], frame["c2"], frame["c3"], frame["c4"] = controls[0]
@@ -155,7 +193,7 @@ def encode_bone_track(frames: list[dict], channel: str, version: str, duration: 
                 absolute = []
                 dt = _number(next_frame.get("time"), "next time") - seconds
                 for field in fields:
-                    x1, y1, x2, y2 = _controls(bezier.get(field, [0.25, 0.25, 0.75, 0.75]))
+                    x1, y1, x2, y2 = _controls(bezier.get(field, [0.25, 0.25, 0.75, 0.75]), imported=imported)
                     start, end = frame[field], _number(next_frame.get(field, 1 if channel.startswith("scale") else 0), field)
                     scale = scales.get(field, end - start) if isinstance(scales, dict) else scales
                     scale = _number(scale, "Bezier value scale")
@@ -164,7 +202,7 @@ def encode_bone_track(frames: list[dict], channel: str, version: str, duration: 
                 frame["curve"] = absolute
         elif interpolation not in {"linear", "bezier"}:
             raise AnimationEditingError(f"Unsupported Spine interpolation: {interpolation}")
-        if channel == "rotate" and version.startswith("4.0."):
+        if channel == "rotate" and version.startswith("4."):
             frame["value"] = frame.pop("angle")
         result.append(frame)
     return result
@@ -192,13 +230,14 @@ class SpineEditorSession:
         self._signature_cache: tuple[int, bytes] | None = None
         self._saved = self._signature()
         self.last_saved_path: str | None = None
+        self.editor_timeline: dict | None = None
         self._closed = False
         self._atlas_cache = None
 
     @classmethod
     def open(cls, source: str | Path) -> "SpineEditorSession":
         original = Path(source).expanduser().resolve()
-        project = create_animation_project(original)
+        project = create_animation_project(original, modern_spine=True, loose=True)
         if project.kind != "spine":
             raise AnimationEditingError("Select a Spine skeleton or model wrapper.")
         temporary = tempfile.TemporaryDirectory(prefix="lpk-spine-editor-")
@@ -217,16 +256,29 @@ class SpineEditorSession:
             project.model_path = root / model_rel
             project.references = {relative: root / relative for relative in project.references}
             saved = original.parent / SPINE_EDITOR_MANIFEST
+            timeline = None
             if saved.is_file():
                 data = json.loads(saved.read_text(encoding="utf-8"))
                 if data.get("format") == "LpkUnpacker.SpineEditor" and data.get("version") == 1:
+                    if isinstance(data.get("editor_timeline"), dict):
+                        timeline = data["editor_timeline"]
                     for name, settings in data.get("animations", {}).items():
                         if name in project.document.get("animations", {}) and isinstance(settings, dict):
                             duration = _number(settings.get("duration", _duration(project.document["animations"][name])), "duration")
                             if duration < _duration(project.document["animations"][name]):
                                 raise AnimationEditingError("Saved animation duration is shorter than its keys.")
-                            project.settings[name] = {"duration": duration, "fps": 30, "loop": bool(settings.get("loop", False))}
-            return cls(project, original, temporary)
+                            fps = _number(settings.get("fps", project.settings[name]["fps"]), "fps")
+                            if not 0 < fps <= 1000:
+                                raise AnimationEditingError("Invalid saved frame rate.")
+                            project.settings[name] = {"duration": duration, "fps": fps, "loop": bool(settings.get("loop", False))}
+                            if "camera" in settings:
+                                camera.store(project, name, camera.Track.read(settings["camera"], duration))
+                            holds = data.get("duration_holds")
+                            if isinstance(holds, dict) and name in holds:
+                                remove_playback_hold(project._animation(name), holds[name], duration)
+            session = cls(project, original, temporary)
+            session.editor_timeline = timeline
+            return session
         except Exception:
             temporary.cleanup()
             raise
@@ -320,17 +372,22 @@ class SpineEditorSession:
         return True
 
     def duration(self, name: str) -> float:
-        return max(0.001, float(self.project.settings.get(name, {}).get("duration", _duration(self.project._animation(name)))))
+        settings = self.project.settings.get(name, {})
+        value = settings["duration"] if "duration" in settings else _duration(self.project._animation(name))
+        return max(0.001, float(value))
 
     def set_duration(self, name: str, duration: float):
         duration = _number(duration, "duration")
         animation = self.project._animation(name)
         if duration <= 0 or duration < _duration(animation):
             raise AnimationEditingError("Animation duration must be positive and include every existing key.")
+        camera.track(self.project, name).checked(duration)
         self._change(lambda: self.project.settings.setdefault(name, {}).update(duration=duration))
 
     def create_animation(self, name: str, duration: float = 2.0):
-        return self._change(lambda: self.project.create_animation(name, duration=duration))
+        rate = self.document.get("skeleton", {}).get("fps")
+        fps = rate if type(rate) in (float, int) and 0 < rate <= 1000 else 30
+        return self._change(lambda: self.project.create_animation(name, duration=duration, fps=fps))
 
     def clone_animation(self, source: str, name: str):
         return self._change(lambda: self.project.clone_animation(source, name))
@@ -359,28 +416,84 @@ class SpineEditorSession:
         self.bone(name)
         self._change(lambda: next(item for item in self.document["bones"] if item["name"] == name).update(numbers))
 
+    @property
+    def keyed_inheritance(self) -> bool:
+        return self.project.version.startswith(("4.2.", "4.3."))
+
+    def inheritance_keys(self, bone: str, animation: str) -> list[dict]:
+        tracks = self.project._animation(animation).get("bones", {}).get(bone, {}) if animation else {}
+        return copy.deepcopy(tracks.get("inherit", []))
+
+    def inheritance_at(self, bone: str, animation: str = "", seconds: float = 0.) -> str:
+        for key in reversed(self.inheritance_keys(bone, animation)):
+            if seconds + 1e-7 >= key.get("time", 0):
+                return key.get("inherit", "normal")
+        return self.bone(bone).get("inherit" if self.keyed_inheritance else "transform", "normal")
+
+    def set_inheritance(self, bone: str, mode: str | None, *, animation: str = "", seconds: float = 0.) -> None:
+        """Set parent transform inheritance or remove a discrete key without touching continuous tracks."""
+        if not self.bone(bone).get("parent"):
+            raise AnimationEditingError("The root bone has no parent to inherit from.")
+        if mode not in INHERIT_MODES and not (mode is None and animation):
+            raise AnimationEditingError("Unknown Spine inheritance mode.")
+        if not animation:
+            field = "inherit" if self.keyed_inheritance else "transform"
+            self._change(lambda: next(b for b in self.document["bones"] if b["name"] == bone).update({field: mode}))
+            return
+        if not self.keyed_inheritance:
+            raise AnimationEditingError("Changing inheritance in a motion requires Spine 4.2 or later.")
+        if not 0 <= _number(seconds, "time") <= self.duration(animation):
+            raise AnimationEditingError("Bone inheritance key time is outside the animation.")
+        keys = [k for k in self.inheritance_keys(bone, animation) if abs(k.get("time", 0) - seconds) > 1e-6]
+        if mode is not None:
+            keys.append({"time": seconds, "inherit": mode})
+
+        def apply(motion):
+            bones = motion.setdefault("bones", {})
+            if keys:
+                bones.setdefault(bone, {})["inherit"] = sorted(keys, key=lambda k: k.get("time", 0))
+            else:
+                bones.get(bone, {}).pop("inherit", None)
+                if not bones.get(bone):
+                    bones.pop(bone, None)
+                if not bones:
+                    motion.pop("bones")
+        self.set_bone_tracks(animation, {}, additional=(apply,))
+
     def get_bone_track(self, animation: str, bone: str, channel: str) -> dict:
         self.bone(bone)
         if channel not in BONE_FIELDS or (channel in {"translatex", "translatey", "scalex", "scaley", "shearx", "sheary"}
-                                           and not self.project.version.startswith("4.0.")):
+                                           and not self.project.version.startswith("4.")):
             raise AnimationEditingError(f"Unknown bone channel: {channel}")
         raw = self.project._animation(animation).get("bones", {}).get(bone, {}).get(channel, [])
         return {"keyframes": decode_bone_track(raw, channel, self.project.version), "fields": BONE_FIELDS[channel], "editable": True}
 
     def set_bone_track(self, animation: str, bone: str, channel: str, frames: list[dict]):
-        self.get_bone_track(animation, bone, channel)
-        encoded = encode_bone_track(frames, channel, self.project.version, self.duration(animation))
+        self.set_bone_tracks(animation, {(bone, channel): frames})
+
+    def set_bone_tracks(self, animation: str, tracks: dict[tuple[str, str], list[dict]], *, additional=()):
+        """Validate all channels before recording a single undo step."""
+        duration = self.duration(animation)
+        updates = {}
+        for (bone, channel), frames in tracks.items():
+            self.get_bone_track(animation, bone, channel)
+            updates[bone, channel] = encode_bone_track(frames, channel, self.project.version, duration)
+
         def operation():
             data = self.project._animation(animation)
-            if encoded:
-                data.setdefault("bones", {}).setdefault(bone, {})[channel] = encoded
-            else:
-                channels = data.get("bones", {}).get(bone, {})
-                channels.pop(channel, None)
-                if not channels:
-                    data.get("bones", {}).pop(bone, None)
+            for (bone, channel), encoded in updates.items():
+                if encoded:
+                    data.setdefault("bones", {}).setdefault(bone, {})[channel] = encoded
+                else:
+                    channels = data.get("bones", {}).get(bone, {})
+                    channels.pop(channel, None)
+                    if not channels:
+                        data.get("bones", {}).pop(bone, None)
+            for apply in additional:
+                apply(data)
             self.project.modified.add(animation)
-        self._change(operation)
+        if updates or additional:
+            self._change(operation)
 
     def key_bone_pose(self, animation: str, bone: str, seconds: float, values: dict[str, float]):
         """Key a posed bone at ``seconds`` as one undoable step.
@@ -472,6 +585,10 @@ class SpineEditorSession:
         return attachment
 
     def set_slot_attachment(self, slot: str, attachment: str | None, *, animation: str | None = None, seconds: float = 0):
+        self._change(lambda: self.assign_attachment(slot, attachment, animation=animation, seconds=seconds))
+
+    def assign_attachment(self, slot: str, attachment: str | None, *, animation: str | None = None, seconds: float = 0):
+        """Assign a slot within an existing edit, including creation of new artwork."""
         self.slot(slot)
         if attachment is not None and attachment not in self.attachments(slot):
             raise AnimationEditingError(f"Unknown attachment: {slot}/{attachment}")
@@ -479,17 +596,15 @@ class SpineEditorSession:
             seconds = _number(seconds, "time")
             if not 0 <= seconds <= self.duration(animation):
                 raise AnimationEditingError("Attachment key time is outside the animation.")
-        def operation():
-            if not animation:
-                target = next(item for item in self.document["slots"] if item["name"] == slot)
-                target.pop("attachment", None) if attachment is None else target.update(attachment=attachment)
-                return
-            target = self.project._animation(animation).setdefault("slots", {}).setdefault(slot, {}).setdefault("attachment", [])
-            frames = [frame for frame in target if abs(float(frame.get("time", 0)) - seconds) > 1e-7]
-            frames.append({"time": seconds, "name": attachment})
-            target[:] = sorted(frames, key=lambda frame: frame.get("time", 0))
-            self.project.modified.add(animation)
-        self._change(operation)
+        if not animation:
+            target = next(item for item in self.document["slots"] if item["name"] == slot)
+            target.pop("attachment", None) if attachment is None else target.update(attachment=attachment)
+            return
+        target = self.project._animation(animation).setdefault("slots", {}).setdefault(slot, {}).setdefault("attachment", [])
+        frames = [frame for frame in target if abs(float(frame.get("time", 0)) - seconds) > 1e-7]
+        frames.append({"time": seconds, "name": attachment})
+        target[:] = sorted(frames, key=lambda frame: frame.get("time", 0))
+        self.project.modified.add(animation)
 
     def set_slot_visible(self, slot: str, visible: bool, *, attachment: str | None = None,
                          animation: str | None = None, seconds: float = 0):
@@ -498,35 +613,29 @@ class SpineEditorSession:
 
     def draw_order_at(self, animation: str | None, seconds: float) -> list[str]:
         setup = [slot["name"] for slot in self.document.get("slots", [])]
-        order = list(setup)
-        if animation:
-            data = self.project._animation(animation)
-            for frame in data.get("drawOrder", data.get("draworder", [])):
-                if float(frame.get("time", 0)) <= seconds + 1e-7:
-                    order = decode_draw_order(frame, setup)
-        return order
+        if not animation:
+            return setup
+        data = self.project._animation(animation)
+        order = spine_order.at(data.get(spine_order.field(data), []), setup, seconds)
+        return spine_order.composite(order, data, seconds)
 
     def set_draw_order(self, order: list[str], *, animation: str | None = None, seconds: float = 0):
-        setup = [slot["name"] for slot in self.document.get("slots", [])]
+        if not animation:
+            return self._change(lambda: spine_order.change_setup(self.document, order))
+        setup = self.draw_order_at(None, 0)
         offsets = encode_draw_order(order, setup)
-        if animation and not 0 <= _number(seconds, "time") <= self.duration(animation):
+        if not 0 <= _number(seconds, "time") <= self.duration(animation):
             raise AnimationEditingError("Draw-order key time is outside the animation.")
+        data = self.project._animation(animation)
+        if spine_order.composite(order, data, seconds) != order:
+            raise AnimationEditingError("A draw order folder controls these slots. Edit the folder first.")
+
         def operation():
-            if animation:
-                data = self.project._animation(animation)
-                key = "draworder" if "draworder" in data and "drawOrder" not in data else "drawOrder"
-                frames = [frame for frame in data.get(key, []) if abs(float(frame.get("time", 0)) - seconds) > 1e-7]
-                frames.append({"time": seconds, "offsets": offsets})
-                data[key] = sorted(frames, key=lambda frame: frame.get("time", 0))
-                self.project.modified.add(animation)
-                return
-            for data in self.document.get("animations", {}).values():
-                for key in ("drawOrder", "draworder"):
-                    for frame in data.get(key, []):
-                        preserved = decode_draw_order(frame, setup)
-                        frame["offsets"] = encode_draw_order(preserved, order)
-            slots = {slot["name"]: slot for slot in self.document.get("slots", [])}
-            self.document["slots"] = [slots[name] for name in order]
+            key = spine_order.field(data)
+            frames = [frame for frame in data.get(key, []) if abs(float(frame.get("time", 0)) - seconds) > 1e-6]
+            frames.append({"time": seconds, "offsets": offsets})
+            data[key] = sorted(frames, key=lambda frame: frame.get("time", 0))
+            self.project.modified.add(animation)
         self._change(operation)
 
     def delete_slot_key(self, slot: str, animation: str, seconds: float):
@@ -715,7 +824,7 @@ class SpineEditorSession:
         finally:
             shutil.rmtree(stage, ignore_errors=True)
 
-    def write_preview(self, extra_animations: dict | None = None) -> tuple[Path, set[str]]:
+    def write_preview(self, extra_animations: dict | None = None, *, document: dict | None = None) -> tuple[Path, set[str]]:
         """Write an edited render copy, preserving source and export inputs.
 
         Returns the skeleton file and the names of the texture pages that
@@ -728,7 +837,9 @@ class SpineEditorSession:
                 target = self.preview_root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
-        document = self.document
+        if document is None:
+            document = self.document
+        document, _ = playback_document(document, self.project.settings)
         if extra_animations:
             document = {**document, "animations": {**document.get("animations", {}), **extra_animations}}
         relative = self.project.model_path.relative_to(self.project.source_root).with_suffix(".json")
@@ -755,12 +866,12 @@ class SpineEditorSession:
         from app.studio.spine_preview import load_spine_asset
         return load_spine_asset(self.write_preview()[0])
 
-    def save_copy(self, output: str | Path) -> dict:
+    def save_copy(self, output: str | Path, *, editor_timeline: dict | None = None) -> dict:
         output = Path(output).expanduser().resolve()
         if output.exists() or output.is_relative_to(self.original_root):
             raise AnimationEditingError("Export to a new directory outside the original source package.")
         candidate = copy.copy(self.project)
-        candidate.document = copy.deepcopy(self.document)
+        candidate.document, holds = playback_document(self.document, self.project.settings)
         candidate.wrapper = copy.deepcopy(self.project.wrapper)
         candidate.settings = copy.deepcopy(self.project.settings)
         # The original MCP refuses empty newly authored tracks. A GUI session
@@ -770,9 +881,13 @@ class SpineEditorSession:
         if candidate.wrapper is not None:
             motions = candidate.wrapper.setdefault("motions", {})
             for name in self.animation_names:
-                motions.setdefault(name, [{"file": name, "wrap_mode": 0}])
+                motions.setdefault(name, [{"file": name, "wrap_mode": int(bool(candidate.settings.get(name, {}).get("loop")))}])
         metadata = {"format": "LpkUnpacker.SpineEditor", "version": 1,
                     "animations": self.project.settings, "original_source": str(self.original_source)}
+        if holds:
+            metadata["duration_holds"] = holds
+        if editor_timeline is not None:
+            metadata["editor_timeline"] = editor_timeline
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".lpk-spine-export-", dir=output.parent) as stage_dir:
             package = Path(stage_dir) / "package"

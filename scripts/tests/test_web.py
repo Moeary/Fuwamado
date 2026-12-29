@@ -1,6 +1,7 @@
 """The server and browser editions: who gets in, where sent files go, what the pages offer."""
 import asyncio
 import importlib.util
+import io
 import json
 import os
 import re
@@ -10,8 +11,10 @@ import tempfile
 import time
 import unittest
 import zipfile
+from contextvars import ContextVar
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlencode
 
 from isolation import ROOT, isolate
 
@@ -24,11 +27,14 @@ from app import edition
 from app.core import psd_moved, results
 from app.core.runtimes import LEFT_OUT, LICENSE_REQUIRED, RuntimeStatus
 from app.paths import received_dir, temp_dir
+from app.server import __main__ as server
 from app.server.guard import Guard
 from app.ui import routes
 from app.ui.components import folder_dialog
 from app.ui.services import transfer
+from app.ui.stores.phone import PhoneStore
 from app.ui.stores.tools import CONVERT, PSD
+from app.wasm.saving import Saves
 
 SERVER = mock.patch.dict(os.environ, {"FUWAMADO_EDITION": "server"})
 TOKEN = "a-token-of-the-tests"
@@ -81,7 +87,7 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_other_sites_are_refused(self):
         cookie = f"fuwamado-8550={TOKEN}"
-        for origin in ("https://example.org", "http://localhost:9000", "null"):
+        for origin in ("https://example.org", "http://localhost:9000", "null", "http://[broken", "file://localhost:8550"):
             self.assertEqual((await self.ask(method="PUT", path="/send/a/b", cookie=cookie, origin=origin))["status"], 403)
             self.assertEqual((await self.ask("websocket", cookie=cookie, origin=origin))["type"], "websocket.close")
         self.assertEqual((await self.ask("websocket", cookie=cookie))["type"], "websocket.close")
@@ -93,6 +99,95 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
     def test_short_tokens_are_refused(self):
         with self.assertRaises(ValueError):
             Guard(None, "short", 1)
+
+    async def test_form_and_qr_share_the_same_cookie(self):
+        token = "案内/?# +;%" + TOKEN
+        self.guard = Guard(self.guard.app, token, 8550)
+        form = await self.ask()
+        self.assertEqual(dict(form["headers"])[b"referrer-policy"], b"strict-origin")
+        body = urlencode({"token": token})
+        for auth in (await self.ask(query=body), await self.ask(method="POST", path="/login", body=body.encode(),
+                                                               origin="http://localhost:8550")):
+            headers = dict(auth["headers"])
+            self.assertEqual(headers[b"referrer-policy"], b"no-referrer")
+            self.assertEqual(headers[b"cache-control"], b"no-store")
+            cookie = headers[b"set-cookie"].decode("ascii").split(";")[0]
+            self.assertEqual((await self.ask(cookie=cookie))["status"], 200)
+
+
+class PhoneAccess(unittest.IsolatedAsyncioTestCase):
+    def test_explicit_lan(self):
+        args = server.parse_args([])
+        self.assertEqual(args.host, "127.0.0.1")
+        self.assertFalse(args.lan)
+        self.assertTrue(server.parse_args(["--lan"]).lan)
+        self.assertEqual(server.access_url("::", 1234, "a+b"), "http://[::1]:1234/?token=a%2Bb")
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            for flags in (["--lan", "--host", "0.0.0.0"], ["--port", "0"], ["--port", "65536"], ["--max-upload", "-1"]):
+                self.assertRaises(SystemExit, server.parse_args, flags)
+
+    def test_lan_never_falls_back_to_all_addresses(self):
+        with mock.patch.object(server.socket, "socket") as sock, mock.patch.object(server.socket, "getaddrinfo") as lookup:
+            address = sock.return_value.__enter__.return_value.getsockname
+            lookup.return_value = [(None, None, None, None, ("127.0.0.1", 0))]
+            for ip in ("127.0.0.1", "0.0.0.0", "172.32.0.1", "198.18.0.2", "169.254.1.1"):
+                address.return_value = (ip, 0)
+                self.assertIsNone(server.private_address())
+            lookup.return_value.append((None, None, None, None, ("192.168.3.4", 0)))
+            self.assertEqual(server.private_address(), "192.168.3.4")
+            for ip in ("10.5.0.1", "172.31.255.8", "192.168.100.100"):
+                address.return_value = (ip, 0)
+                self.assertEqual(server.private_address(), ip)
+
+    async def test_no_interface_and_no_nested_server(self):
+        shell = mock.Mock()
+        phone = PhoneStore(shell)
+        with SERVER:
+            self.assertFalse(phone.available())
+            self.assertFalse(await phone.start())
+        with mock.patch.object(server, "private_address", return_value=None):
+            self.assertFalse(await phone.start())
+        self.assertFalse(phone.state.busy or phone.state.running or phone.url)
+        shell.failed.assert_called_once()
+
+    async def test_loopback_pairing_and_shutdown(self):
+        from app.ui.smoke import _phone
+
+        phone = PhoneStore(mock.Mock())
+        self.addAsyncCleanup(phone.stop, closing=True)
+        with tempfile.TemporaryDirectory() as desktop_assets, mock.patch.dict(
+                os.environ, FLET_ASSETS_DIR=desktop_assets, FLET_WEB_RENDERER="auto"):
+            self.assertTrue(await _phone(phone))
+        self.assertFalse(phone.state.running or phone.url)
+        self.assertTrue(await phone.start(local_only=True))
+        self.assertFalse(await phone.start(local_only=True))
+        process = phone._process
+        self.assertTrue(phone.url.startswith("http://127.0.0.1:"))
+        await phone.stop(closing=True)
+        self.assertIsNotNone(process.returncode)
+        self.assertFalse(await phone.start(local_only=True))
+        self.assertFalse(phone.state.running or phone.url)
+
+    async def test_shutdown_uses_each_open_tabs_page_context_once(self):
+        from app.ui import remote
+
+        tab = ContextVar("tab", default="server")
+        closed = []
+        sessions = remote.Sessions()
+        for name in ("one", "two"):
+            shell = mock.Mock()
+            shell.editor.player = shell.viewer.player = None
+            shell.page.update.side_effect = lambda: closed.append(tab.get())
+            shell.release = mock.AsyncMock()
+            token = tab.set(name)
+            with mock.patch.object(remote, "open_page", mock.AsyncMock(return_value=shell)):
+                await sessions.open(shell.page)
+            tab.reset(token)
+        await sessions.close()
+        await sessions.close()
+        self.assertCountEqual(closed, ["one", "two"])
+        self.assertEqual(tab.get(), "server")
+        self.assertFalse(sessions.active)
 
 
 class SentFiles(Folder):
@@ -170,9 +265,12 @@ class RemotePages(PageCase):
     async def test_pages_render(self):
         self.assertTrue(edition.remote())
         self.shell.select(routes.TOOLS)
+        self.assertTrue(await self.texts())
         for tool in (PSD, CONVERT):
-            self.shell.tools.show(tool)
+            self.shell.show_tool(tool)
             await self.texts()
+            self.shell.go_back()
+            self.assertEqual(self.shell.state.destination, routes.TOOLS)
         for route in (routes.LIBRARY, routes.EXTRACT, routes.SETTINGS):
             self.shell.select(route)
             self.assertTrue(await self.texts(), route)
@@ -230,6 +328,48 @@ class Addresses(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.ask("GET", "/assets/fonts/notosanssc/../../../../pixi.toml"))[0], 404)
 
 
+class BrowserGraphics(unittest.TestCase):
+    def test_spine_players_share_a_context_but_restore_independent_bindings(self):
+        js = mock.Mock()
+        canvas = js.OffscreenCanvas.new
+        gl = canvas.return_value.getContext.return_value
+        gl.getParameter.return_value = 4096
+        gl.checkFramebufferStatus.return_value = gl.FRAMEBUFFER_COMPLETE
+        gl.isContextLost.return_value = False
+        gl.createFramebuffer.side_effect = ["base", "stage", "preview"]
+        gl.createTexture.side_effect = ["tiny", "stage-image", "preview-image"]
+        spec = importlib.util.spec_from_file_location("app.wasm.gl", ROOT / "app/wasm/gl.py")
+        module = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"js": js, "pyodide.ffi": mock.Mock()}):
+            spec.loader.exec_module(module)
+        gl.getParameter.side_effect = [4096, 4096, "shader1", "vertices1", "buffer1",
+                                       4096, "shader2", "vertices2", "buffer2"]
+        stage = module.SpineContext(320, 200)
+        stage.use()
+        stage.remember_bindings()
+        preview = module.SpineContext(900, 600)
+        preview.use()
+        preview.remember_bindings()
+        canvas.assert_called_once_with(1, 1)
+        stage.use()
+        stage.begin()
+        gl.useProgram.assert_called_with("shader1")
+        gl.bindVertexArray.assert_called_with("vertices1")
+        gl.bindBuffer.assert_called_with(gl.ARRAY_BUFFER, "buffer1")
+        gl.bindFramebuffer.assert_called_with(gl.FRAMEBUFFER, "stage")
+        preview.use()
+        gl.useProgram.assert_called_with("shader2")
+        preview.close()
+        gl.deleteFramebuffer.assert_called_once_with("preview")
+        gl.deleteTexture.assert_called_once_with("preview-image")
+        gl.getExtension.assert_not_called()
+        stage.use()
+        stage.begin()
+        gl.viewport.assert_called_with(0, 0, 320, 200)
+        stage.close()
+        self.assertIsNone(module._current)
+
+
 class BrowserLive2D(unittest.TestCase):
     """What app/wasm/live2d.js must offer to flet-anim's bridge, which calls it by name."""
 
@@ -269,8 +409,106 @@ class BrowserLive2D(unittest.TestCase):
             self.assertFalse(RuntimeStatus((), False, LEFT_OUT).live2d_offered)
 
 
+class BrowserSaves(unittest.IsolatedAsyncioTestCase):
+    async def test_urgent_writes_are_serial_and_coalesced(self):
+        started, resume, repeated = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def write():
+            calls.append("begin")
+            started.set()
+            await resume.wait()
+            calls.append("end")
+            if len(calls) == 4:
+                repeated.set()
+
+        saves = Saves(lambda: 1, write, self.fail, interval=60)
+        task = asyncio.create_task(saves.run())
+        try:
+            saves.request()
+            await asyncio.wait_for(started.wait(), 1)
+            saves.request()
+            saves.request()
+            await asyncio.sleep(0)
+            self.assertEqual(calls, ["begin"])
+            resume.set()
+            await asyncio.wait_for(repeated.wait(), 1)
+            self.assertEqual(calls, ["begin", "end"] * 2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_failed_save_is_retried_and_warns_once(self):
+        warnings, recovered = [], asyncio.Event()
+        write = mock.AsyncMock(side_effect=[OSError("full"), OSError("full"), None])
+
+        async def sync():
+            await write()
+            recovered.set()
+
+        saves = Saves(lambda: 0, sync, warnings.append, interval=0.01)
+        with self.assertLogs("app.wasm.saving", "WARNING"):
+            task = asyncio.create_task(saves.run())
+            try:
+                await asyncio.wait_for(recovered.wait(), 1)
+                self.assertEqual(len(warnings), 1)
+                self.assertEqual(write.await_count, 3)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
 class BrowserSite(unittest.TestCase):
     SITE = ROOT / "dist/web"
+
+    def test_cache_only_fetches_enabled_renderers(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts/tools"), *sys.path]):
+            import wasm
+        for renderer in ("canvaskit", "auto"):
+            with tempfile.TemporaryDirectory() as folder:
+                site = Path(folder)
+                (site / "manifest.json").write_text("{}")
+                (site / "index.html").write_text(f'<head>flet.webRenderer="{renderer}"</head>')
+                (site / "flutter_bootstrap.js").write_text("flutterConfig.renderer = flet.webRenderer\n    serviceWorkerSettings: {},")
+                both = {"main.dart.js", "canvaskit/chromium/canvaskit.wasm", "canvaskit/canvaskit.wasm"}
+                automatic = {"canvaskit/skwasm.wasm", "canvaskit/wimp.js", "main.dart.wasm", "main.dart.mjs"}
+                for name in both | automatic:
+                    (site / name).parent.mkdir(parents=True, exist_ok=True)
+                    (site / name).touch()
+                wasm.offline_site(site)
+                cache = (site / "flutter_service_worker.js").read_text(encoding="utf-8")
+                for name in both | automatic:
+                    needed = renderer == "auto" or name in both
+                    self.assertEqual((site / name).exists(), needed)
+                    self.assertEqual(name in cache, needed)
+
+    def test_offline_installation_and_cache_updates(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts/tools"), *sys.path]):
+            import wasm
+        with tempfile.TemporaryDirectory() as folder:
+            site = Path(folder)
+            py = site / "pyodide/python.exe"
+            py.parent.mkdir()
+            font = site / "font%5B1%5D.ttf"
+            revisions = []
+            for data in (b"first", b"again"):
+                py.touch()
+                font.write_bytes(data)
+                (site / "manifest.json").write_text('{"name":"Fuwamado"}')
+                (site / "index.html").write_text("<head></head>")
+                (site / "flutter_bootstrap.js").write_text("load({\n    serviceWorkerSettings: { version: 1 },\n})")
+                wasm.offline_site(site)
+                manifest = json.loads((site / "manifest.json").read_bytes())
+                self.assertEqual([manifest[k] for k in ("scope", "id", "start_url")], ["./"] * 3)
+                self.assertEqual(manifest["orientation"], "any")
+                self.assertFalse(py.exists())
+                self.assertIn("document.baseURI", (site / "index.html").read_text())
+                self.assertNotIn("serviceWorkerSettings", (site / "flutter_bootstrap.js").read_text())
+                worker = (site / "flutter_service_worker.js").read_text(encoding="utf-8")
+                self.assertIn("font%255B1%255D.ttf", worker)
+                self.assertNotIn("python.exe", worker)
+                revisions.append(re.search(r'prefix \+ "([a-f0-9]{64})"', worker)[1])
+            self.assertNotEqual(*revisions)
 
     @unittest.skipUnless((SITE / "index.html").is_file(), "needs pixi run build-wasm")
     def test_it_is_complete(self):

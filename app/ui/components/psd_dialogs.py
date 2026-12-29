@@ -29,11 +29,11 @@ def show_form(shell, title: str, content: ft.Control, *, width: float = Size.DIA
 
 def form_buttons(shell, label: str, action, *, disabled: bool = False) -> ft.Control:
     def go(_event) -> None:
-        shell.page.pop_dialog()
+        shell.dismiss_dialog()
         action()
 
     return ft.Row(alignment=ft.MainAxisAlignment.END, controls=[
-        ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: shell.page.pop_dialog()),
+        ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: shell.dismiss_dialog()),
         ft.FilledButton(label, disabled=disabled, on_click=go)])
 
 
@@ -210,7 +210,7 @@ def _Comparison(report: dict):
     parts.append(note(shell, text, lines=2, selectable=True))
     parts += [note(shell, warning, lines=2) for warning in report["warnings"]]
     parts.append(ft.Row(alignment=ft.MainAxisAlignment.END, controls=[
-        ft.TextButton(tr("Close", "关闭", "閉じる"), on_click=lambda _e: shell.page.pop_dialog())]))
+        ft.TextButton(tr("Close", "关闭", "閉じる"), on_click=lambda _e: shell.dismiss_dialog())]))
     return ft.Column(expand=True, spacing=Space.SM, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=parts)
 
 

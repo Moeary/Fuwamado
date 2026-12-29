@@ -1,9 +1,37 @@
 import json
+import math
 import os
 
 """
 模型如果在加载motion时报错，可以尝试使用该脚本进行修复
 """
+
+
+def prepare_playback(motion: dict) -> bool:
+    """Make a private playback copy usable by Cubism, including one-key tracks."""
+    curves = motion["Curves"]
+    if not isinstance(curves, list) or any(not isinstance(c, dict) for c in curves):
+        raise ValueError("Expected motion curves")
+    order = {"Model": 0, "Parameter": 1, "PartOpacity": 2}
+    grouped = sorted(curves, key=lambda c: order.get(c.get("Target"), 3))
+    changed = curves != grouped
+    if changed:
+        curves[:] = grouped
+    for curve in curves:
+        points = curve["Segments"]
+        if not isinstance(points, list) or len(points) < 2:
+            raise ValueError("Missing motion curve points")
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in points):
+            raise ValueError("Invalid motion curve points")
+        if len(points) == 2:
+            # A constant parameter still needs a segment to evaluate in the SDK.
+            duration = float(motion["Meta"].get("Duration", 0))
+            if not math.isfinite(duration):
+                raise ValueError("Invalid motion duration")
+            time, value = points
+            points[:] = [0, value, 0, max(duration, time, .001), value]
+            changed = True
+    return changed
 
 
 def recount_motion(motion: dict) -> tuple[int, int, int]:
@@ -28,8 +56,10 @@ def recount_motion(motion: dict) -> tuple[int, int, int]:
                 point_count += 3
                 v += 7
             else:
-                raise Exception("unknown identifier: %d" % identifier)
+                raise ValueError("unknown identifier: %r" % identifier)
             segment_count += 1
+        if v != end_pos:
+            raise ValueError("Incomplete motion segment")
     return curve_count, segment_count, point_count
 
 
@@ -55,6 +85,7 @@ def copy_modify_from_motion(motion_path: str, save_root: str = "./out/motions") 
     :return:
     """
     motion = load_motion_from_path(motion_path)
+    prepare_playback(motion)
     curve_count, segment_count, point_count = recount_motion(motion)
     motion["Meta"]["CurveCount"] = curve_count
     motion["Meta"]["TotalSegmentCount"] = segment_count

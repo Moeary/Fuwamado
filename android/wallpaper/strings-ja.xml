@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="description">ホーム画面で端末内の Live2D や Spine モデルを再生します。</string>
+    <string name="title">ライブ壁紙</string>
+    <string name="loading">プレビューを読み込み中…</string>
+    <string name="apply">ライブ壁紙に設定</string>
+    <string name="import_zip">ZIP を開く</string>
+    <string name="reset">Lumi に戻す</string>
+    <string name="zoom">大きさ</string>
+    <string name="offset">高さ</string>
+    <string name="notices">ライセンス</string>
+    <string name="tip">信頼できる ZIP ファイルを選んでください。各 ZIP には Live2D または Spine モデルを 1 つ入れます。データは端末内に保存されます。</string>
+    <string name="unavailable">この端末ではライブ壁紙を選択できません。</string>
+    <string name="invalid">このモデルは使えません</string>
+    <string name="missing_picker">ファイルを選択できません。</string>
+</resources>

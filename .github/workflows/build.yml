@@ -6,6 +6,15 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      slim:
+        description: Omit Cubism and the phone server from desktop packages
+        type: boolean
+        default: false
+      android:
+        description: Also build a debug-signed offline Android app for this run
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-26, ubuntu-24.04]
+        os: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -32,19 +41,27 @@ jobs:
         with:
           flutter: "true"
       - name: Build, check and start the app
-        run: pixi run build
+        run: pixi run --locked build ${{ inputs.slim && '--slim' || '' }} ${{ runner.os == 'Linux' && '--smoke-wallpaper --deb' || '' }}
+      - name: Verify the Ubuntu menu entry and command-line launcher
+        if: runner.os == 'Linux'
+        run: |
+          dpkg-deb -x dist/Fuwamado-*.deb "$RUNNER_TEMP/installed"
+          desktop-file-validate "$RUNNER_TEMP/installed"/usr/share/applications/*.desktop
+          test -x "$RUNNER_TEMP/installed/usr/bin/fuwamado"
       - name: Keep the picture of a slow start-up check
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smoke-${{ runner.os }}
+          name: smoke-${{ matrix.os }}
           path: build/smoke.png
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-${{ runner.os }}
-          path: dist/Fuwamado-*.zip
+          name: build-${{ matrix.os }}
+          path: |
+            dist/Fuwamado-*.zip
+            dist/Fuwamado-*.deb
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -58,6 +75,22 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/site
+      - name: Build an offline Android app for testing
+        if: inputs.android
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]]; then
+            sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          fi
+          pixi run --locked -e web build-android --reuse-site
+          (cd dist && sha256sum -c Fuwamado-Android-*.apk.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.android
+        with:
+          name: test-Android
+          path: dist/Fuwamado-Android-*.apk*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-Web
@@ -68,7 +101,7 @@ jobs:
 
   release:
     needs: [desktop, web]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -93,6 +126,6 @@ jobs:
           path: dist
       - name: Publish
         run: |
-          (cd dist && sha256sum Fuwamado-*.zip | tee SHA256SUMS.txt)
+          (cd dist && sha256sum Fuwamado-*.zip Fuwamado-*.deb | tee SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "$GITHUB_REF_NAME" \
-            --notes-file "docs/releases/$GITHUB_REF_NAME.md" dist/Fuwamado-*.zip dist/SHA256SUMS.txt
+            --notes-file "docs/releases/$GITHUB_REF_NAME.md" dist/Fuwamado-*.zip dist/Fuwamado-*.deb dist/SHA256SUMS.txt

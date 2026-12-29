@@ -19,6 +19,10 @@ from ..routes import LIBRARY
 class AppState:
     layout: LayoutState = field(default_factory=lambda: LayoutState(1280, 800))
     destination: str = LIBRARY
+    placing: bool = False  # choosing a model and motion from the Desktop page
+    returning: bool = False  # preview or edit opened from a tool result
+    arranging: str = "cast"
+    arrangement_id: int = 0  # distinguish sessions even if back and reopen share one render
     settings_section: str = "general"
     panel_open: bool = True  # in a narrow window, where it takes the stage's room
     immersive: bool = False  # only the model shows

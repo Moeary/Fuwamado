@@ -20,6 +20,7 @@ from ... import edition
 from ...i18n import tr
 from ...paths import temp_dir
 from ..tokens import Size, Space
+from .dialogs import dismiss_dialog
 
 STALLED = 120  # seconds without progress after which an upload counts as failed
 UPLOAD_VALID = 3600  # seconds
@@ -78,7 +79,7 @@ class _Waiting:
         self.bar.update()
 
     def __exit__(self, *_exc) -> None:
-        self.page.pop_dialog()
+        dismiss_dialog(self.page, self.dialog)
 
 
 async def receive(title: str, extensions: list[str] | None, multiple: bool, folder: Path) -> list[Path]:
@@ -141,12 +142,28 @@ def pack(folder: Path) -> Path:
     return target
 
 
-async def deliver(path: Path) -> None:
+async def wallpaper(path: Path | None = None) -> bool:
+    if not edition.android_wallpaper():
+        raise OSError("This Android app does not include the wallpaper player")
+    from ...wasm.android import preview
+
+    return await preview(path)
+
+
+async def deliver(path: Path) -> bool:
     """Start the download of a file; a folder becomes a ZIP."""
     if not path.exists():
         raise FileNotFoundError(f"{path.name} does not exist")
     if path.is_dir():
         path = await asyncio.to_thread(pack, path)
+    if edition.android():
+        from ...wasm.android import save
+
+        try:
+            return await save(path)
+        finally:
+            if path.is_relative_to(temp_dir() / "outgoing"):
+                shutil.rmtree(path.parent, ignore_errors=True)
     if edition.in_browser():
         data = await asyncio.to_thread(path.read_bytes)
         if path.is_relative_to(temp_dir() / "outgoing"):
@@ -154,3 +171,4 @@ async def deliver(path: Path) -> None:
         await ft.FilePicker().save_file(file_name=path.name, src_bytes=data)
     else:
         await ft.UrlLauncher().launch_url(Links.offer(path), web_only_window_name="_self")
+    return True

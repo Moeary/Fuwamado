@@ -3,26 +3,36 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 import flet as ft
 
 from ..config import app_config
-from ..core.animation_render import safe_name
+from ..core import android_model, motion_files, motion_table
+from ..core.animation_render import SourceFileError, safe_name
 from ..core.models import LIVE2D
 from ..i18n import tr
 from ..presentation import playback, shortcuts
 from ..presentation.viewport import STEP
 from . import routes
 from .atlas_editing import AtlasEditing
+from .components.camera_dialog import show_camera
+from .components.dope_sheet import show_dope_sheet
 from .components.export_dialog import show_export
 from .components.form import note
+from .components.guides import show_guides
+from .components.motion_dialog import show_import, show_markers, show_timing
+from .components.motion_table import show_input
+from .components.pose_library import show_poses
+from .components.range_dialog import show_range
 from .look_editing import LookEditing
-from .services import pickers
-from .services.dialogs import confirm, prompt_text
+from .services import pickers, transfer
+from .services.dialogs import confirm, dismiss_dialog, prompt_text, prompt_time
 from .stores.editor import READY
 from .stores.jobs import REFUSED, free_path
+from .stores.tasks import MOTION
 from .theme import text_style
 from .tokens import TYPE, Size, Space
 
@@ -60,8 +70,7 @@ class Editing:
         return answer == "discard"
 
     async def open(self, path: str | Path) -> None:
-        if await self.leave():
-            self.shell.select(routes.EDITOR)
+        if await self.leave() and self.shell.select(routes.EDITOR):
             await self.store.open(path)
 
     async def pick(self) -> None:
@@ -85,8 +94,7 @@ class Editing:
                                  "模型有未保存的修改时会定期写入恢复点。", "未保存の変更がある間、定期的に作成されます。"))
             return
         record = await _pick_record(self.shell, records)
-        if record is not None and await self.leave():
-            self.shell.select(routes.EDITOR)
+        if record is not None and await self.leave() and self.shell.select(routes.EDITOR):
             if await self.store.restore(record):
                 self.shell.notify("success", tr("Recovered a copy", "已恢复为副本", "コピーを復元しました"),
                                   tr("Save it to keep it.", "请另存以长期保留。", "残すには保存してください。"))
@@ -123,21 +131,181 @@ class Editing:
             return
         await self.shell.saved(tr("Model exported", "模型已导出", "モデルを書き出しました"), target)
 
-    def export_animation(self) -> None:
+    @staticmethod
+    def android_title() -> str:
+        return tr("Android wallpaper model ZIP", "Android 壁纸模型 ZIP", "Android 壁紙モデル ZIP")
+
+    async def wallpaper(self) -> None:
+        """Open the native player without changing the editor or creating a document."""
+        try:
+            await transfer.wallpaper()
+        except REFUSED as exc:
+            self.failed(tr("Could not open live wallpaper", "无法打开动态壁纸", "ライブ壁紙を開けません"), exc)
+
+    async def export_android(self, preview: bool = False) -> None:
+        """Prepare the current animation for local playback by FletAnim on Android."""
         store = self.store
-        if store.player is None or store.state.phase != READY or not store.duration or store.state.busy:
+        doc, name = store.doc, store.state.animation
+        if doc is None or store.state.busy:
+            return
+        title = self.android_title()
+        source = Path(store.state.path)
+
+        async def write(target: Path):
+            await store.run(title, lambda _progress, cancelled: android_model.write(
+                doc.session, doc.export_model, name, target, source=source, cancelled=cancelled))
+
+        try:
+            if preview:
+                with tempfile.TemporaryDirectory() as folder:
+                    target = Path(folder) / "model.zip"
+                    await write(target)
+                    opened = await transfer.wallpaper(target)
+                if (opened and self.shell.state.placing and store.doc is doc
+                        and self.shell.state.destination == routes.EDITOR):
+                    self.shell.enter(routes.DESKTOP)
+                return
+            target = await self.shell._export_file(title, safe_name(f"{store.state.name}-{name or 'model'}-android"), ".zip")
+            if target is None or store.doc is not doc or name != store.state.animation:
+                return
+            await write(target)
+        except SourceFileError:
+            self.shell._source_warning()
+            return
+        except InterruptedError:
+            return
+        except REFUSED as exc:
+            self.failed(tr("Cannot prepare this model for Android", "无法制作 Android 模型包", "Android 用に書き出せません"), exc)
+            return
+        self.shell._remember_folder(target)
+        await self.shell.saved(tr("Import this ZIP in FletAnim for Android", "请在 Android 的 FletAnim 中导入此 ZIP",
+                                  "Android の FletAnim にこの ZIP を読み込んでください"), target)
+
+    def export_pose(self) -> None:
+        self._show_export(still=True)
+
+    def export_animation(self) -> None:
+        self._show_export(still=False)
+
+    def _show_export(self, *, still: bool) -> None:
+        store = self.store
+        if store.player is None or store.state.phase != READY or store.state.busy:
+            return
+        live = store.state.kind == LIVE2D
+        if not still and not store.duration:
             return
         store.pause()
-        start, end = playback.clip(store.state.play_range, store.duration)
-        show_export(self.shell, store.player, self._export_animation, start=start, end=end, speed=store.state.speed)
-
-    async def _export_animation(self, options, keep_view: bool) -> None:
-        store = self.store
+        doc = store.doc
         name = safe_name(f"{store.state.name} {store.state.animation}")
-        await self.shell.write_animation(
-            name, options, lambda target: store.export_animation(target, options, keep_view=keep_view))
+
+        async def preview(options, keep_view, *, on_frame=None):
+            if store.doc is not doc or store.state.phase != READY:
+                raise InterruptedError
+            return await doc.export_animation(None, options, keep_view=keep_view, progress=lambda _part: None,
+                                              cancelled=lambda: store.doc is not doc, on_frame=on_frame)
+
+        async def save(options, keep_view: bool) -> None:
+            async def write(target):
+                if store.doc is not doc or store.state.phase != READY:
+                    return None  # the model was closed while the file picker was open
+                return await store.export_animation(target, options, keep_view=keep_view)
+
+            await self.shell.write_animation(f"{name} {options.start:.3f}s" if still else name, options, write)
+
+        if still:
+            show_export(self.shell, store.player, save, start=store.time, still=True, pose_values=tuple(doc.displayed_pose().items()) if live else (),
+                        on_preview=preview)
+        else:
+            start, end = playback.clip(store.state.play_range, store.duration)
+            show_export(self.shell, store.player, save, start=start, end=end, speed=store.state.speed,
+                        manual_count=len(doc.active_values()) if live else 0, playhead=store.time, duration=store.duration,
+                        on_preview=preview, sound=self.shell.audio.source(store, store.state.animation))
 
     # ── animations ───────────────────────────────────────────────────────────
+
+    async def jump_time(self) -> None:
+        store = self.store
+        if not store.duration or store.state.busy:
+            return
+        store.pause()
+        doc, animation = store.doc, store.state.animation
+        seconds = await prompt_time(self.page, store.time, store.duration)
+        if seconds is not None and store.doc is doc and store.state.animation == animation:
+            store.locate(seconds)
+
+    async def import_motion(self) -> None:
+        doc = self.store.doc
+        if doc is None or self.store.state.busy:
+            return
+        self.store.pause()
+        title = tr("Import motions", "导入动作", "モーションの読み込み")
+        files = await pickers.pick_files(title, ["json", "csv", "tsv"])
+        if not files or self.store.doc is not doc:
+            return
+        try:
+            if any(Path(p).suffix.lower() in (".csv", ".tsv") for p in files):
+                if len(files) != 1:
+                    raise ValueError(tr("Choose one performance table at a time.", "表演数据表请逐个导入。", "表は 1 つずつ読み込んでください。"))
+                table = await self.store.run(title, lambda _progress, _stop: motion_table.Table.read(Path(files[0])))
+                if self.store.doc is doc:
+                    show_input(self.shell, table)
+                return
+            clips = await self.store.run(title, lambda _progress, _cancelled: tuple(
+                clip for path in files for clip in motion_files.read(Path(path))))
+        except REFUSED as exc:
+            self.failed(title, exc)
+            return
+        if self.store.doc is doc:
+            show_import(self.shell, clips)
+
+    async def export_json(self, title, name, data) -> None:
+        doc = self.store.doc
+        if doc is None or self.store.state.busy:
+            return
+        target = await self.shell._export_file(title, safe_name(name), ".json")
+        if target is None or self.store.doc is not doc:
+            return
+        try:
+            original = Path(self.store.state.path)
+            await self.store.run(title, lambda _progress, _cancelled: motion_files.write_json(doc.session, target, data, source=original))
+        except SourceFileError:
+            self.shell._source_warning()
+            return
+        except REFUSED as exc:
+            self.failed(title, exc)
+            return
+        self.shell._remember_folder(target)
+        await self.shell.saved(tr("JSON exported", "已导出 JSON", "JSON を書き出しました"), target)
+
+    async def export_motion(self) -> None:
+        store = self.store
+        name = store.state.animation
+        if store.doc is None or not name:
+            return
+        title = tr("Export motion data", "导出动作数据", "モーションデータの書き出し")
+        try:
+            data = motion_files.payload(store.doc.session, name)
+        except REFUSED as exc:
+            self.failed(title, exc)
+            return
+        await self.export_json(title, name + (".motion3" if store.state.kind == LIVE2D else ".animation"), data)
+
+    async def rename_animation(self) -> None:
+        store = self.store
+        doc, source = store.doc, store.state.animation
+        if doc is None or not source:
+            return
+        live = store.state.kind == LIVE2D
+        title = tr("Move this motion to a new group", "将此动作移到新组", "モーションを新しいグループへ移動") if live else tr(
+            "Rename animation", "重命名动作", "モーションの名前を変更")
+        label = tr("New group", "新组名", "グループ名") if live else tr("Name", "名称", "名前")
+        name = await prompt_text(self.page, title, label, value=source.split("[")[0] if live else source,
+                                 confirm_label=tr("Apply", "应用", "適用"))
+        if name and store.doc is doc and source == store.state.animation and source != name.strip():
+            try:
+                store.rename_animation(name.strip())
+            except REFUSED as exc:
+                store.refused(str(exc))
 
     async def new_animation(self) -> None:
         store = self.store
@@ -193,21 +361,47 @@ class Editing:
 
     def on_key(self, pressed: str) -> None:
         shell, store = self.shell, self.store
-        if store.state.phase != READY:
+        if store.state.phase != READY or store.state.busy:
             return
         action = shortcuts.find(pressed, app_config.get("shortcuts"))
         if not action or (shell.typing and action != "save"):
             return
+        if store.state.recording and action == "clear_selection":
+            store.recorder.toggle()
+            return
+        if store.recorder.take and action != "record":
+            return
         run = self.page.run_task
         common = {
+            "record": store.recorder.toggle,
+            "pose_library": lambda: show_poses(shell),
+            "onion": lambda: setattr(store.guides, "onion", not store.guides.onion) if store.duration else None,
             "undo": store.undo, "redo": store.redo, "play": store.toggle_play, "add_key": store.add_key,
+            "previous_frame": lambda: store.step_frame(-1), "next_frame": lambda: store.step_frame(1),
+            "previous_key": lambda: store.step_key(-1), "next_key": lambda: store.step_key(1),
+            "camera": lambda: show_camera(shell), "camera_key": store.camera.capture,
+            "guides": lambda: show_guides(shell, store, editor=True),
+            "pin_reference": lambda: run(store.guides.pin, store), "show_reference": lambda: store.guides.toggle(store),
+            "jump_time": lambda: run(self.jump_time),
+            "edit_range": lambda: show_range(store),
+            "mark_in": lambda: store.mark_range(True), "mark_out": lambda: store.mark_range(False), "clear_range": store.clear_range,
             "delete_key": store.delete_key, "save": lambda: run(self.save), "export_animation": self.export_animation,
             "new_animation": lambda: run(self.new_animation), "copy_animation": lambda: run(self.copy_animation),
             "save_selection": lambda: run(self.name_selection),
             "zoom_in": lambda: store.zoom(STEP), "zoom_out": lambda: store.zoom(1 / STEP), "zoom_fit": store.fit,
-            "export_selection": self.export_selection,
+            "zoom_focus": store.focus_selection, "export_selection": self.export_selection,
         }
-        if action in common:
+        editing = {
+            "key_overview": lambda: show_dope_sheet(shell),
+            "event_list": lambda: show_markers(shell), "motion_settings": lambda: show_timing(shell),
+            "next_event": lambda: store.step_marker(1), "previous_event": lambda: store.step_marker(-1),
+            "import_motion": lambda: run(self.import_motion),
+            "copy_keys": store.keys.copy, "cut_keys": lambda: store.keys.copy(cut=True), "paste_keys": store.keys.paste,
+            "nudge_left": lambda: store.keys.nudge(-1), "nudge_right": lambda: store.keys.nudge(1), "snap": store.toggle_grid,
+        }
+        if action in editing and store.state.task == MOTION:
+            editing[action]()
+        elif action in common:
             common[action]()
         elif action not in shortcuts.PREVIEW:
             store.doc.shortcut(action)
@@ -228,7 +422,7 @@ async def _ask_unsaved(page: ft.Page, name: str) -> str:
     def done(value: str) -> None:
         if not answer.done():
             answer.set_result(value)
-        page.pop_dialog()
+        dismiss_dialog(page)
 
     page.show_dialog(ft.AlertDialog(
         modal=True, title=ft.Text(tr("Unsaved changes", "有未保存的修改", "未保存の変更があります")),
@@ -259,13 +453,13 @@ async def _ask_animation(shell, name: str) -> tuple[str, float] | None:
             return
         if not answer.done():
             answer.set_result((title.value.strip(), length))
-        page.pop_dialog()
+        dismiss_dialog(page)
 
     title.on_submit = seconds.on_submit = done
     page.show_dialog(ft.AlertDialog(
         modal=True, title=ft.Text(tr("New animation", "新建动画", "新しいアニメーション")),
         content=ft.Container(width=Size.DIALOG_MAX_WIDTH, content=ft.Row(controls=[title, seconds])),
-        actions=[ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: page.pop_dialog()),
+        actions=[ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: dismiss_dialog(page)),
                  ft.FilledButton(tr("Create", "新建", "作成"), on_click=done)],
         on_dismiss=lambda _e: answer.done() or answer.set_result(None)))
     return await answer
@@ -278,7 +472,7 @@ async def _pick_record(shell, records: list[dict]) -> dict | None:
     def done(record: dict | None) -> None:
         if not answer.done():
             answer.set_result(record)
-        page.pop_dialog()
+        dismiss_dialog(page)
 
     def row(record: dict) -> ft.Control:
         made = datetime.fromisoformat(record["created"]).astimezone()

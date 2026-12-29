@@ -33,7 +33,6 @@ def spine_wrapper(source: Path, folder: Path) -> Path:
     return model
 
 
-@unittest.skipUnless((MODELS / "live2d").is_dir(), "run `pixi run models` first")
 class ExtractStoreTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -46,6 +45,9 @@ class ExtractStoreTest(unittest.IsolatedAsyncioTestCase):
         frame = await (await asyncio.to_thread(load_model, path)).preview(width=160, height=160, timeout=40)
         self.assertTrue(any(frame.pixels), f"{path} is empty")
 
+    @unittest.skipUnless(all((MODELS / name).is_file() for name in (
+        "live2d/Haru/Haru.model3.json", "live2d/Hiyori/Hiyori.model3.json", "spine/4.0/spineboy/spineboy-pro.skel")),
+        "run `pixi run models` first")
     async def test_packages(self):
         packages, steam, loose = (self.root / name for name in ("packages", "steam", "loose"))
         for folder in (packages, steam, loose):
@@ -75,6 +77,7 @@ class ExtractStoreTest(unittest.IsolatedAsyncioTestCase):
             if anim.available(kind):
                 await self.draw(entry)
 
+    @unittest.skipUnless((MODELS / "live2d/Hiyori/Hiyori.model3.json").is_file(), "needs Hiyori")
     async def test_pictures_only(self):
         package = write_lpk(MODELS / "live2d/Hiyori/Hiyori.model3.json", self.root / "hiyori.lpk")
         await self.store.add([package])
@@ -85,6 +88,7 @@ class ExtractStoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(files)
         self.assertEqual({p.suffix for p in files}, {".png"})
 
+    @unittest.skipUnless((MODELS / "live2d/Haru/Haru.model3.json").is_file(), "needs Haru")
     async def test_workshop(self):
         item = self.root / "Steam/steamapps/workshop/content/616720/42"
         item.mkdir(parents=True)

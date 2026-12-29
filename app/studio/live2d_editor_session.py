@@ -18,23 +18,51 @@ import time
 from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, NamedTuple
 
 from PIL import Image, ImageDraw
 
 from app.studio.animation_editing import (
-    AnimationEditingError, _motion_meta, _number, _read_json, _relative, _rename_directory,
+    AnimationEditingError, _edited_motion_path, _motion_meta, _number, _playable_copy, _read_json, _relative, _rename_directory,
     _create_live2d_project, _read_validated_cubism_motion,
 )
-from app.studio.model.motions import _evaluate_segments
+from app.studio.model.motions import MotionIndex
+from app.studio.live2d_pose import MODEL_DEFAULTS, compose, effect_groups
 from app.studio.psd_reconstructor import resolve_live2d_source
 from app.studio.live2d_references import iter_live2d_asset_references
 from app.studio.live2d_editor_project import Live2DEditorProjects
 from app.studio.live2d_skins import Live2DSkins
-from app.studio.live2d_editor_export import Live2DExportSnapshotRequest, WorkspaceAssetLifetime
+from app.studio.live2d_editor_export import Live2DExportSnapshotRequest, WorkspaceAssetLifetime, merged_entry, single_key_tracks, update_motion_entry
 
 
 EDITOR_MANIFEST = "lpk_live2d_editor.json"
+
+
+class HeldPose(NamedTuple):
+    """Holds on the affected controls before an edit. History only, never saved as project data."""
+    motion: str
+    seconds: float
+    identifiers: tuple[str, ...]
+    manual: tuple[tuple[str, float], ...]
+    preview: tuple[tuple[str, float], ...]
+
+
+def _saved_map(state: dict, name: str) -> dict:
+    values = state.get(name)
+    return values if isinstance(values, dict) else {}
+
+
+def _saved_numbers(state: dict, name: str):
+    """Salvage valid pose entries, including numeric strings from older editors."""
+    for key, value in _saved_map(state, name).items():
+        if not key or isinstance(value, bool):
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number):
+            yield key, number
 
 
 def _track_mutable(value, changed):
@@ -168,7 +196,7 @@ class _DirtyList(list):
         return self
 
 
-def decode_curve(segments: list[Any]) -> list[dict[str, Any]]:
+def decode_curve(segments: list[Any], *, restricted: bool = False) -> list[dict[str, Any]]:
     """Decode Cubism segments to timeline frames, retaining Bezier handles."""
     if len(segments) < 2:
         raise AnimationEditingError("Cubism curve has no first keyframe.")
@@ -189,9 +217,9 @@ def decode_curve(segments: list[Any]) -> list[dict[str, Any]]:
             delta_value = value - previous["value"]
             scale = delta_value if abs(delta_value) > 1e-12 else 1.0
             previous["bezier"] = {"value": [
-                (points[0] - previous["time"]) / delta_time,
+                1 / 3 if restricted else (points[0] - previous["time"]) / delta_time,
                 (points[1] - previous["value"]) / scale,
-                (points[2] - previous["time"]) / delta_time,
+                2 / 3 if restricted else (points[2] - previous["time"]) / delta_time,
                 (points[3] - previous["value"]) / scale,
             ]}
             if abs(delta_value) <= 1e-12:
@@ -199,6 +227,35 @@ def decode_curve(segments: list[Any]) -> list[dict[str, Any]]:
         frames.append({"time": time, "value": value, "interpolation": "linear"})
         cursor += length + 1
     return frames
+
+
+def _uses_free_timing(frames: list[dict]) -> bool:
+    for frame in frames[:-1]:
+        if frame.get("interpolation") == "bezier":
+            handles = frame.get("bezier", {}).get("value")
+            if not handles or abs(float(handles[0]) - 1 / 3) > 1e-9 or abs(float(handles[2]) - 2 / 3) > 1e-9:
+                return True
+    return False
+
+
+def _enable_free_handles(animation: dict) -> None:
+    """Preserve how existing curves play when enabling draggable time handles."""
+    if not animation["Meta"].get("AreBeziersRestricted"):
+        return
+    # The restricted evaluator ignores the two time coordinates and uses
+    # linear time. Make that implicit timing explicit for untouched channels.
+    for curve in animation["Curves"]:
+        points = curve["Segments"]
+        i = 2
+        while i < len(points):
+            if points[i] == 1:
+                start, end = points[i - 2], points[i + 5]
+                third = (end - start) / 3
+                points[i + 1], points[i + 3] = start + third, end - third
+                i += 7
+            else:
+                i += 3
+    animation["Meta"]["AreBeziersRestricted"] = False
 
 
 def encode_curve(frames: list[Mapping[str, Any]], duration: float,
@@ -224,7 +281,8 @@ def encode_curve(frames: list[Mapping[str, Any]], duration: float,
     for previous, frame in zip(validated, validated[1:]):
         interpolation = previous["interpolation"]
         if interpolation == "bezier":
-            handles = previous.get("bezier", {}).get("value", [.25, .25, .75, .75])
+            # Match the handles drawn for a new eased segment in the editor.
+            handles = previous.get("bezier", {}).get("value", [.25, 0, .75, 1])
             if not isinstance(handles, (tuple, list)) or len(handles) != 4:
                 raise AnimationEditingError("Bezier requires four control-point coordinates.")
             x1, y1, x2, y2 = [_number(point, "Bezier control point") for point in handles]
@@ -257,6 +315,7 @@ class Live2DEditorSession:
         self.root.mkdir()
         self.model_path = self.root / "model.json"
         self._project_revision = 0
+        self._motion_indices = {}
         self._signature_revision = 0
         self._signature_cache = None
         self._asset_signature_cache = None
@@ -264,12 +323,15 @@ class Live2DEditorSession:
         self._appearance_changed = self._invalidate_texture_signature
         self._pose_changed = self._invalidate_pose_signature
         self._parameter_preview: dict[str, float] = {}
+        self._drag_before: HeldPose | None = None
         self._local_textures = OrderedDict()
         self._local_crops = OrderedDict()
         self._projects = Live2DEditorProjects(self)
         self.original_bindings: dict[tuple[str, int], int] = {}
         self._deleted_original_bindings: set[tuple[str, int]] = set()
         self._copied: set[str] = set()
+        # Immutable copies stay addressable by redo and in-flight export snapshots.
+        self._voice_assets: set[str] = set()
         self.warnings: list[str] = []
         try:
             document = copy.deepcopy(self.original_document)
@@ -295,7 +357,12 @@ class Live2DEditorSession:
                         if validated is None:
                             validated = _read_validated_cubism_motion(self.root / relative)
                             validated_motions[relative] = validated
-                            if validated.metadata_changed:
+                            # Even an unedited one-key source will be copied to
+                            # exports. Keep its original key in memory and give
+                            # the private workspace a playable constant segment.
+                            if any(len(c["Segments"]) == 2 for c in validated.data["Curves"]):
+                                self._write_json(self.root / relative, _playable_copy(validated.data))
+                            elif validated.metadata_changed:
                                 self._write_json(self.root / relative, validated.data)
                     except AnimationEditingError as exc:
                         self.warnings.append(f"Uneditable motion preserved in export: {group}[{original_index}]: {exc}")
@@ -311,6 +378,7 @@ class Live2DEditorSession:
             if inventory.is_file():
                 shutil.copy2(inventory, self.root / inventory.name)
             self.project = _create_live2d_project(self.model_path, document, validated_motions=validated_motions)
+            self.effect_groups = effect_groups(document, {p["id"] for p in self.project.parameters})
             self.project.references.update({rel: self.root / rel for rel in self._copied})
             self.warnings.extend(self.project.warnings)
             self.texture_paths = [self.root / _relative(rel) for rel in document["FileReferences"].get("Textures", [])]
@@ -320,6 +388,7 @@ class Live2DEditorSession:
             self.parameters = self.project.parameters
             self._parameters_by_id = {parameter["id"]: parameter for parameter in self.parameters}
             self.parameter_overrides: dict[str, float] = {}
+            self.editor_timeline: dict | None = None
             self.part_overrides: dict[str, float] = {}
             self.drawable_visibility_overrides: dict[str, bool] = {}
             self.drawable_opacity_overrides: dict[str, float] = {}
@@ -337,6 +406,16 @@ class Live2DEditorSession:
             if manifest.is_file():
                 state = _read_json(manifest)
                 if state.get("format") == "LpkUnpacker.Live2DEditor" and state.get("version") in (1, 2):
+                    from app.studio import live2d_colors
+                    from app.studio.camera import restore_live
+                    live2d_colors.restore(self.project, self.original_bindings, state)
+                    restore_live(self.project, self.original_bindings, state.get("cameras"))
+                    self._restore_single_keys(_saved_map(state, "single_keys"))
+                    self._restore_single_keys(_saved_map(state, "single_part_keys"), "PartOpacity")
+                    self._restore_single_keys(_saved_map(state, "single_model_keys"), "Model")
+                    if "editor_timeline" in state:
+                        # Only a missing timeline denotes a legacy static pose.
+                        self.editor_timeline = _saved_map(state, "editor_timeline")
                     # Keep missing IDs: opening with incomplete geometry must
                     # not silently destroy the user's saved selection sets.
                     selections = state.get("named_selections", {})
@@ -345,23 +424,24 @@ class Live2DEditorSession:
                             if isinstance(name, str) and name.strip() and isinstance(ids, list):
                                 self._named_selections[name] = list(dict.fromkeys(
                                     value for value in ids if isinstance(value, str) and value))
-                    known = {p["id"]: p for p in self.parameters}
-                    self.parameter_overrides = {k: float(v) for k, v in state.get("pose_parameters", {}).items()
-                                                if k in known and known[k]["min"] <= float(v) <= known[k]["max"]}
-                    self.part_overrides = {k: float(v) for k, v in state.get("preview_part_opacity", {}).items()
-                                           if math.isfinite(float(v)) and 0 <= float(v) <= 1}
+                    known = self._parameters_by_id
+                    self.parameter_overrides = {k: v for k, v in _saved_numbers(state, "pose_parameters")
+                                                if k in known and known[k]["min"] <= v <= known[k]["max"]}
+                    self.part_overrides = {k: v for k, v in _saved_numbers(state, "preview_part_opacity")
+                                           if 0 <= v <= 1}
                     known_drawables = {item["id"] for item in (self.mesh_data or {}).get("drawables", [])}
                     self.drawable_visibility_overrides = {
-                        k: v for k, v in state.get("preview_drawable_visibility", {}).items()
-                        if k in known_drawables and isinstance(v, bool) and not v}
+                        k: v for k, v in _saved_map(state, "preview_drawable_visibility").items()
+                        if k in known_drawables and v is False}
                     self.drawable_opacity_overrides = {
-                        k: float(v) for k, v in state.get("preview_drawable_opacity", {}).items()
-                        if k in known_drawables and math.isfinite(float(v)) and 0 <= float(v) < 1}
+                        k: v for k, v in _saved_numbers(state, "preview_drawable_opacity")
+                        if k in known_drawables and 0 <= v < 1}
                     self._projects.restore(self.source_root, state)
                     if state.get("skins") is not None:
                         self._skins.restore(self.source_root, state["skins"])
             self._undo: list[dict] = []
             self._redo: list[dict] = []
+            self.history_pose: HeldPose | None = None
             self._saved_signature = self._signature()
         except Exception:
             self.close()
@@ -400,7 +480,9 @@ class Live2DEditorSession:
 
     def _snapshot_values(self) -> dict:
         project = self.project
-        return {"motions": project.motions, "document": project.document,
+        return {"motions": project.motions, "document": project.document, "expression_edits": project.expression_edits,
+                "physics_edit": project.physics_edit, "pose_edit": project.pose_edit, "setup_fields": project.setup_fields,
+                "colors": project.colors,
                 "bindings": project.bindings, "settings": project.settings,
                 "modified": project.modified, "parameters": self.parameter_overrides,
                 "parts": self.part_overrides, "textures": self._texture_data,
@@ -427,8 +509,9 @@ class Live2DEditorSession:
             for index in reversed(written):
                 self._write_texture(self.texture_paths[index], previous_textures[index])
             raise
-        for name in ("motions", "document", "bindings", "settings", "modified"):
+        for name in ("motions", "document", "bindings", "settings", "modified", "expression_edits", "physics_edit", "pose_edit", "setup_fields", "colors"):
             setattr(self.project, name, state[name])
+        self.effect_groups = effect_groups(self.project.document, self._parameters_by_id)
         self.parameter_overrides = state["parameters"]
         self.part_overrides = state["parts"]
         self.drawable_visibility_overrides = state.get("drawable_visibility", {})
@@ -438,10 +521,12 @@ class Live2DEditorSession:
         self._skins.state = state["skins"]
         self.original_bindings = state["original_bindings"]
         self._deleted_original_bindings = state["deleted_original_bindings"]
+        self._sync_voice_assets()
         self._skins._touch()
         self._invalidate_signature()
 
     def _invalidate_signature(self):
+        self._motion_indices.clear()
         self._signature_revision += 1
         self._signature_cache = None
         self._asset_signature_cache = None
@@ -461,7 +546,7 @@ class Live2DEditorSession:
         # Also recognize direct attribute replacement by advanced editor code.
         # Dict/list wrappers recursively observe direct curve/pose changes;
         # small set fields are compared by value below.
-        for name in ("motions", "document", "bindings", "settings"):
+        for name in ("motions", "document", "bindings", "settings", "expression_edits", "physics_edit", "colors"):
             value = getattr(self.project, name)
             tracked = _track_mutable(value, self._signature_changed)
             if tracked is not value:
@@ -518,24 +603,30 @@ class Live2DEditorSession:
         self._signature_cache = token, signature
         return signature
 
-    def _record(self, action) -> Any:
+    def _push_undo(self, previous: dict, held_before: HeldPose | None):
+        if held_before is not None:
+            previous["_held_before"] = held_before
+        self._undo.append(previous)
+        del self._undo[:-32]
+        self._redo.clear()
+
+    def _record(self, action, *, held_before: HeldPose | None = None) -> Any:
         self.commit_parameter_preview()
         self._observe_appearance_values()
         previous = self._snapshot()
         skin_revision = self._skins.revision
         try:
             result = action()
+            self._sync_voice_assets()
         except Exception:
             self._restore(previous)
             raise
         current = self._snapshot_values()
         skin_changed = (previous["textures"] != current["textures"] or
                         previous["skins"] != current["skins"])
-        if previous != current:
+        if previous != current or held_before is not None:
             self._invalidate_signature()
-            self._undo.append(previous)
-            del self._undo[:-32]
-            self._redo.clear()
+            self._push_undo(previous, held_before)
         if skin_changed and self._skins.revision == skin_revision:
             self._skins._touch()
         return result
@@ -615,18 +706,22 @@ class Live2DEditorSession:
         self.drawable_opacity_overrides = _track_mutable(dict(state.get("drawable_opacity", {})), self._pose_changed)
         self._invalidate_pose_signature()
 
-    def _record_pose(self, action) -> Any:
+    def _record_pose(self, action, *, held_before: HeldPose | None = None) -> Any:
         previous = self._pose_history()
         try:
             result = action()
         except Exception:
             self._restore_pose(previous)
             raise
-        if previous != self._pose_history():
+        changed = previous != self._pose_history()
+        if not changed and held_before is not None:
+            # Merely releasing a borrowed value is undoable, even when the
+            # underlying model stays identical.
+            after = {k: self.parameter_overrides[k] for k in held_before.identifiers if k in self.parameter_overrides}
+            changed = bool(held_before.preview) or dict(held_before.manual) != after
+        if changed:
             self._invalidate_pose_signature()
-            self._undo.append(previous)
-            del self._undo[:-32]
-            self._redo.clear()
+            self._push_undo(previous, held_before)
         return result
 
     def _parameter_number(self, parameter_id: str, value: float) -> float:
@@ -640,9 +735,13 @@ class Live2DEditorSession:
     def parameter_preview_pending(self) -> bool:
         return bool(self._parameter_preview)
 
-    def preview_parameter(self, parameter_id: str, value: float) -> None:
+    def preview_parameter(self, parameter_id: str, value: float, *, held_before: HeldPose | None = None) -> None:
         """Stage a validated drag value without a snapshot or asset digest."""
         number = self._parameter_number(parameter_id, value)
+        if self._drag_before is not None and parameter_id not in self._drag_before.identifiers:
+            self.commit_parameter_preview()
+        if self._drag_before is None:
+            self._drag_before = held_before
         if self.parameter_overrides.get(parameter_id) == number:
             self._parameter_preview.pop(parameter_id, None)
         else:
@@ -650,11 +749,12 @@ class Live2DEditorSession:
 
     def commit_parameter_preview(self) -> bool:
         """Commit the final values of one parameter gesture as one undo step."""
-        if not self._parameter_preview:
+        if not self._parameter_preview and self._drag_before is None:
             return False
         pending = dict(self._parameter_preview)
-        self._record_pose(lambda: self.parameter_overrides.update(pending))
+        self._record_pose(lambda: self.parameter_overrides.update(pending), held_before=self._drag_before)
         self._parameter_preview.clear()
+        self._drag_before = None
         return True
 
     @property
@@ -801,34 +901,94 @@ class Live2DEditorSession:
         return not self.parameter_preview_pending and bool(self._redo)
 
     def undo(self) -> bool:
-        self.commit_parameter_preview()
-        if not self._undo:
-            return False
-        state = self._undo[-1]
-        pose = state.get("_history_kind") == "pose"
-        current = self._pose_history() if pose else self._snapshot()
-        (self._restore_pose if pose else self._restore)(state)
-        self._undo.pop()
-        self._redo.append(current)
-        return True
+        return self._move_history(self._undo, self._redo)
 
     def redo(self) -> bool:
+        return self._move_history(self._redo, self._undo)
+
+    def _move_history(self, source: list[dict], destination: list[dict]) -> bool:
         self.commit_parameter_preview()
-        if not self._redo:
+        self.history_pose = None
+        if not source:
             return False
-        state = self._redo[-1]
+        state = source[-1]
         pose = state.get("_history_kind") == "pose"
         current = self._pose_history() if pose else self._snapshot()
         (self._restore_pose if pose else self._restore)(state)
-        self._redo.pop()
-        self._undo.append(current)
+        self.history_pose = state.get("_held_before")
+        if self.history_pose is not None:
+            current["_held_before"] = self.history_pose
+        source.pop()
+        destination.append(current)
         return True
 
     def create_motion(self, name: str, duration: float, loop: bool = True) -> dict:
         return self._record(lambda: self.project.create_animation(name, duration=duration, loop=loop))
 
+    def _motion_entry(self, name: str, *, create: bool = False) -> dict:
+        group, index = self.project.bindings[name]
+        motions = self.project.document["FileReferences"].setdefault("Motions", {})
+        if create:
+            items = motions.setdefault(group, [])
+            if len(items) == index:
+                items.append({"FadeInTime": 0.0, "FadeOutTime": 0.0})
+            return items[index]
+        entries = motions.get(group, [])
+        return entries[index] if index < len(entries) else {}
+
+    def sound(self, name: str) -> str:
+        if name not in self.project.bindings:
+            return ""
+        item = self._motion_entry(name)
+        if not item.get("Sound"):
+            return ""
+        path = self.project.references.get(_relative(item["Sound"]))
+        return str(path) if path and path.is_file() else ""
+
+    def _sync_voice_assets(self) -> None:
+        if not self._voice_assets:
+            return
+        used = {self._motion_entry(name).get("Sound") for name in self.project.bindings}
+        for rel in self._voice_assets:
+            if rel in used:
+                self.project.references[rel] = self.root / rel
+            else:
+                self.project.references.pop(rel, None)
+
+    def _attach_voice(self, name: str, data: bytes | None):
+        """Update a copy's Cubism Sound binding in the same undo record as its keys."""
+        entry = self._motion_entry(name, create=True)
+        if data is None:
+            entry.pop("Sound", None)
+        else:
+            digest = hashlib.sha256(data).hexdigest()
+            relative = f"edited_sounds/{digest}.wav"
+            if relative not in self._voice_assets:
+                path = self.root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if path.exists():
+                    if path.read_bytes() != data:
+                        raise AnimationEditingError("A different asset already occupies the sound path.")
+                else:
+                    with path.open("xb") as dest:
+                        dest.write(data)
+                    self._voice_assets.add(relative)
+            entry["Sound"] = relative
+        self.project.modified.add(name)
+
+    def detach_sound(self, name: str) -> None:
+        if self._motion_entry(name).get("Sound"):
+            self._record(lambda: self._attach_voice(name, None))
+
     def clone_motion(self, source: str, name: str) -> dict:
-        return self._record(lambda: self.project.clone_animation(source, name))
+        def apply():
+            result = self.project.clone_animation(source, name)
+            entry = self._motion_entry(source)
+            if entry:
+                self._motion_entry(name, create=True).update(
+                    {k: entry[k] for k in ("FadeInTime", "FadeOutTime", "Sound") if k in entry})
+            return result
+        return self._record(apply)
 
     def motion_catalog(self) -> list[dict[str, Any]]:
         """List editable motions alongside preserved, read-only Viewer entries."""
@@ -858,60 +1018,122 @@ class Live2DEditorSession:
                                "original_index": None, "editable": True, "kind": "motion", "entry": {}})
         return result
 
+    def _remove_binding(self, name: str) -> bool:
+        group, index = self.project.bindings[name]
+        original_index = self.original_bindings.pop((group, index), None)
+        if original_index is not None:
+            self._deleted_original_bindings.add((group, original_index))
+        del self.project.motions[name]
+        del self.project.bindings[name]
+        self.project.settings.pop(name, None)
+        self.project.modified.discard(name)
+        entries = self.project.document["FileReferences"].get("Motions", {}).get(group, [])
+        if index < len(entries):
+            entries.pop(index)
+        for other, (other_group, other_index) in list(self.project.bindings.items()):
+            if other_group == group and other_index > index:
+                self.project.bindings[other] = group, other_index - 1
+        self.original_bindings = {(entry_group, entry_index - 1 if entry_group == group and entry_index > index else entry_index): original
+                                  for (entry_group, entry_index), original in self.original_bindings.items()}
+        if not entries:
+            self.project.document["FileReferences"].get("Motions", {}).pop(group, None)
+        return True
+
     def delete_motion(self, name: str) -> bool:
         """Delete one playable entry, preserving commands and shared assets."""
         self.project._animation(name)
-        group, index = self.project.bindings[name]
+        return self._record(lambda: self._remove_binding(name))
+
+    def move_motion(self, name: str, destination: str) -> None:
+        """Move one motion into a new group, keeping the original Viewer entry's metadata."""
+        project = self.project
+        motion = project._animation(name)
+        group, index = project.bindings[name]
+        if destination in self.original_document["FileReferences"].get("Motions", {}):
+            raise AnimationEditingError(f"Motion group already exists: {destination}")
+        original = self.original_bindings.get((group, index))
+        entry = self._motion_entry(name)
+        if original is not None:
+            original_entry = self.original_document["FileReferences"]["Motions"][group][original]
+            entry = merged_entry(original_entry, entry)
 
         def apply():
-            original_index = self.original_bindings.pop((group, index), None)
-            if original_index is not None:
-                self._deleted_original_bindings.add((group, original_index))
-            del self.project.motions[name]
-            del self.project.bindings[name]
-            self.project.settings.pop(name, None)
-            self.project.modified.discard(name)
-            entries = self.project.document["FileReferences"].get("Motions", {}).get(group, [])
-            if index < len(entries):
-                entries.pop(index)
-            for other, (other_group, other_index) in list(self.project.bindings.items()):
-                if other_group == group and other_index > index:
-                    self.project.bindings[other] = group, other_index - 1
-            self.original_bindings = {(entry_group, entry_index - 1 if entry_group == group and entry_index > index else entry_index): original
-                                      for (entry_group, entry_index), original in self.original_bindings.items()}
-            return True
-
-        return self._record(apply)
-
-    def keyframes(self, motion: str, parameter: str) -> list[dict]:
-        animation = self.project._animation(motion)
-        curve = next((c for c in animation["Curves"] if c["Target"] == "Parameter" and c["Id"] == parameter), None)
-        return decode_curve(curve["Segments"]) if curve else []
-
-    def set_keyframes(self, motion: str, parameter_id: str, frames: list[dict]) -> None:
-        parameter = next((p for p in self.parameters if p["id"] == parameter_id), None)
-        if parameter is None:
-            raise AnimationEditingError(f"Unknown parameter: {parameter_id}")
-        animation = self.project._animation(motion)
-        segments = encode_curve(frames, float(animation["Meta"]["Duration"]), parameter)
-        def apply():
-            curves = animation["Curves"]
-            index = next((i for i, c in enumerate(curves) if c["Target"] == "Parameter" and c["Id"] == parameter_id), None)
-            if not segments:
-                if index is not None:
-                    curves.pop(index)
-            elif index is None:
-                curves.append({"Target": "Parameter", "Id": parameter_id, "Segments": segments})
-            else:
-                curves[index] = dict(curves[index], Segments=segments)
-            _motion_meta(animation)
-            self.project.modified.add(motion)
+            meta = motion["Meta"]
+            project.create_animation(destination, duration=max(0.001, meta["Duration"]), fps=meta["Fps"], loop=bool(meta.get("Loop")))
+            for field in ("camera", "colors"):
+                if field in project.settings.get(name, {}):
+                    project.settings[destination][field] = project.settings[name][field]
+            self._remove_binding(name)
+            project.motions[destination] = motion
+            if entry is not None:
+                project.document["FileReferences"].setdefault("Motions", {})[destination] = [copy.deepcopy(entry)]
         self._record(apply)
 
-    def set_parameter(self, parameter_id: str, value: float) -> None:
-        number = self._parameter_number(parameter_id, value)
+    def keyframes(self, motion: str, parameter: str | tuple[str, str]) -> list[dict]:
+        animation = self.project._animation(motion)
+        identifier, target = parameter if isinstance(parameter, tuple) else (parameter, "Parameter")
+        curve = next((c for c in animation["Curves"] if c["Target"] == target and c["Id"] == identifier), None)
+        restricted = animation["Meta"].get("AreBeziersRestricted", False)
+        return decode_curve(curve["Segments"], restricted=restricted) if curve else []
+
+    def set_keyframes(self, motion: str, parameter_id: str | tuple[str, str], frames: list[dict]) -> None:
+        self.set_parameter_tracks(motion, {parameter_id: frames})
+
+    def set_parameter_tracks(self, motion: str, tracks: Mapping[str | tuple[str, str], list[dict]], *, release: bool = False,
+                             held_before: HeldPose | None = None) -> None:
+        """Write validated tracks and optionally consume the hand-set pose in the same undo step."""
+        animation = self.project._animation(motion)
+        updates = {}
+        for key, frames in tracks.items():
+            identifier, target = key if isinstance(key, tuple) else (key, "Parameter")
+            if target == "Model" and identifier in MODEL_DEFAULTS:
+                parameter = {"min": 0.0, "max": 1.0}
+            elif target == "PartOpacity" and any(p["id"] == identifier for p in (self.mesh_data or {}).get("parts", [])):
+                parameter = {"min": 0.0, "max": 1.0}
+            elif target == "Parameter" and identifier in self._parameters_by_id:
+                parameter = self._parameters_by_id[identifier]
+            else:
+                raise AnimationEditingError(f"Unknown {target}: {identifier}")
+            updates[identifier, target] = encode_curve(frames, float(animation["Meta"]["Duration"]), parameter)
+
+        def apply():
+            curves = animation["Curves"]
+            if any(_uses_free_timing(frames) for frames in tracks.values()):
+                _enable_free_handles(animation)
+            for (parameter_id, target), segments in updates.items():
+                if target == "PartOpacity":
+                    self.part_overrides.pop(parameter_id, None)
+                elif target == "Parameter" and (release or held_before is not None):
+                    self.parameter_overrides.pop(parameter_id, None)
+                index = next((i for i, c in enumerate(curves) if c["Target"] == target and c["Id"] == parameter_id), None)
+                if not segments:
+                    if index is not None:
+                        curves.pop(index)
+                elif index is None:
+                    curves.append({"Target": target, "Id": parameter_id, "Segments": segments})
+                else:
+                    curves[index] = dict(curves[index], Segments=segments)
+            _motion_meta(animation)
+            self.project.modified.add(motion)
+        if updates:
+            self._record(apply, held_before=held_before)
+
+    def set_parameters(self, values: dict[str, float], *, held_before: HeldPose | None = None) -> None:
+        numbers = {key: self._parameter_number(key, value) for key, value in values.items()}
         self.commit_parameter_preview()
-        self._record_pose(lambda: self.parameter_overrides.__setitem__(parameter_id, number))
+        self._record_pose(lambda: self.parameter_overrides.update(numbers), held_before=held_before)
+
+    def set_parameter(self, parameter_id: str, value: float, *, held_before: HeldPose | None = None) -> None:
+        self.set_parameters({parameter_id: value}, held_before=held_before)
+
+    def release_parameter(self, parameter_id: str, *, held_before: HeldPose | None = None) -> None:
+        """Return one parameter to its animation, keeping the other adjustments."""
+        self.commit_parameter_preview()
+        self._record_pose(lambda: self.parameter_overrides.pop(parameter_id, None), held_before=held_before)
+
+    def clear_parameters(self, *, held_before: HeldPose | None = None) -> None:
+        self.commit_parameter_preview()
+        self._record_pose(self.parameter_overrides.clear, held_before=held_before)
 
     def set_part_opacity(self, part_id: str, value: float) -> None:
         number = _number(value, "part opacity")
@@ -920,14 +1142,28 @@ class Live2DEditorSession:
         self.commit_parameter_preview()
         self._record_pose(lambda: self.part_overrides.__setitem__(part_id, number))
 
-    def pose_at(self, motion: str | None, seconds: float, *, overrides: bool = False) -> dict[str, float]:
+    def motion_index(self, name: str) -> MotionIndex:
+        animation = self.project.motions[name]
+        index = self._motion_indices.get(name)
+        if index is None or index.motion is not animation:
+            if len(self._motion_indices) >= 16:
+                self._motion_indices.pop(next(iter(self._motion_indices)))
+            index = self._motion_indices[name] = MotionIndex(animation)
+        return index
+
+    def pose_at(self, motion: str | None, seconds: float, *, overrides: bool = False, model_preview=None,
+                parameter_preview=None) -> dict[str, float]:
         values = {p["id"]: float(p["default"]) for p in self.parameters}
         if motion and motion in self.project.motions:
-            for curve in self.project.motions[motion]["Curves"]:
-                if curve["Target"] == "Parameter":
-                    value = _evaluate_segments(curve["Segments"], max(0.0, float(seconds)))
-                    if value is not None:
-                        values[curve["Id"]] = value
+            index = self.motion_index(motion)
+            authored = index.values("Parameter", seconds)
+            if parameter_preview:
+                authored.update(parameter_preview)
+            values.update(authored)
+            effects = index.values("Model", seconds)
+            if model_preview:
+                effects.update(model_preview)
+            compose(values, authored, effects, self.effect_groups)
         if overrides:
             values.update(self.parameter_overrides)
             values.update(self._parameter_preview)
@@ -1234,6 +1470,7 @@ class Live2DEditorSession:
             _parts=dict(self.part_overrides),
             _drawable_visibility=dict(self.drawable_visibility_overrides),
             _drawable_opacity=dict(self.drawable_opacity_overrides),
+            _named_selections=self.named_selections(),
             _mesh_metadata=copy.deepcopy(self.mesh_data or {}),
             _warnings=tuple(self.warnings),
             _source_path=self.source_path,
@@ -1244,8 +1481,30 @@ class Live2DEditorSession:
             _lease=self._asset_lifetime.acquire(),
         )
 
+    def _restore_single_keys(self, saved: dict, target="Parameter") -> None:
+        if not saved:
+            return
+        groups = self.project.document["FileReferences"]["Motions"]
+        for name, (group, index) in self.project.bindings.items():
+            keys = _saved_map(saved, groups[group][index]["File"])
+            if not keys:
+                continue
+            motion = self.project.motions[name]
+            duration = motion["Meta"]["Duration"]
+            for curve in motion["Curves"]:
+                key = keys.get(curve["Id"])
+                if curve["Target"] != target or not isinstance(key, list) or len(key) != 2:
+                    continue
+                time, value = key
+                # Never collapse a curve modified in another tool after saving.
+                if (type(time) in (float, int) and type(value) in (float, int) and 0 <= time <= duration
+                        and curve["Segments"] == [0, value, 0, duration, value]):
+                    curve["Segments"] = [time, value]
+            _motion_meta(motion)
+
     def save_copy(self, output_dir: str | Path, *, include_projects: bool = True, include_skins: bool = True,
-                  include_editor_metadata: bool = True, mark_saved: bool = True) -> dict[str, Any]:
+                  include_editor_metadata: bool = True, mark_saved: bool = True,
+                  editor_timeline: dict | None = None) -> dict[str, Any]:
         output = Path(output_dir).expanduser().resolve()
         if output.exists() or output.is_relative_to(self.source_root) or self.source_root.is_relative_to(output):
             raise AnimationEditingError("Save to a new folder outside the source package.")
@@ -1265,27 +1524,32 @@ class Live2DEditorSession:
             document = copy.deepcopy(self.original_document)
             groups = document["FileReferences"].setdefault("Motions", {})
             exported = _read_json(Path(result["model_path"]))
+            reserved = {p.casefold() for p in self.project.references}
+            reserved.update(Path(p).relative_to(stage).as_posix().casefold() for p in result["animation_paths"])
+            written = {}
             animation_paths = []
             for name in sorted(modified):
                 group, index = self.project.bindings[name]
                 new_item = exported["FileReferences"].get("Motions", {}).get(group, [])
                 if name in empty:
-                    relative = f"edited_motions/{hashlib.sha256(name.encode()).hexdigest()[:12]}.motion3.json"
+                    relative = _edited_motion_path(name, reserved)
                     self._write_json(stage / relative, self.project.motions[name])
                     item = {"File": relative, "FadeInTime": 0.0, "FadeOutTime": 0.0}
                 else:
                     item = copy.deepcopy(new_item[index])
+                written[name] = item["File"]
                 animation_paths.append(str(output / item["File"]))
-                originals = groups.setdefault(group, [])
-                original_index = self.original_bindings.get((group, index))
-                if original_index is None:
-                    originals.append(item)
-                else:
-                    originals[original_index] = dict(originals[original_index], File=item["File"])
+                update_motion_entry(self.project, groups, self.original_bindings, name, item["File"])
             for group, original_index in sorted(self._deleted_original_bindings, reverse=True):
                 entries = groups.get(group, [])
                 if original_index < len(entries):
                     entries.pop(original_index)
+            from app.studio.expression_editing import materialize_expressions
+            from app.studio.physics_editing import materialize_physics
+            from app.studio.live2d_setup import materialize_setup
+            for build in materialize_expressions, materialize_physics, materialize_setup:
+                for relative, data in build(self.project, document, reserved).items():
+                    self._write_json(stage / relative, data)
             self._write_json(Path(result["model_path"]), document)
             projects = self._projects.export(stage) if include_projects else {}
             if include_editor_metadata:
@@ -1293,6 +1557,19 @@ class Live2DEditorSession:
                          "source_path": str(self.source_path), "pose_parameters": self.parameter_overrides,
                          "preview_part_opacity": self.part_overrides, "warnings": self.warnings,
                          "authoring_source": None, "model": "model.json", "projects": projects}
+                from app.studio import live2d_colors
+                from app.studio.camera import live_cameras
+                live2d_colors.write(state, self.project, self.original_bindings, self._deleted_original_bindings)
+                if cameras := live_cameras(self.project, self.original_bindings, self._deleted_original_bindings):
+                    state["cameras"] = cameras
+                if editor_timeline is not None:
+                    state["editor_timeline"] = editor_timeline
+                if keys := single_key_tracks(self.project, written):
+                    state["single_keys"] = keys
+                if keys := single_key_tracks(self.project, written, "PartOpacity"):
+                    state["single_part_keys"] = keys
+                if keys := single_key_tracks(self.project, written, "Model"):
+                    state["single_model_keys"] = keys
                 if self._named_selections:
                     state["named_selections"] = self.named_selections()
                 if self.drawable_visibility_overrides:

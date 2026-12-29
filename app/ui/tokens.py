@@ -13,6 +13,7 @@ from typing import Literal
 
 Mode = Literal["light", "dark"]
 
+ONION = ("#098DAA", "#E64570")  # previous and next poses
 BRAND_SEED = "#2F6DB5"  # Fuwamado window blue; Material derives the unlisted roles from it
 
 
@@ -187,6 +188,9 @@ class Size:
     STAGE_BAR = 56
     SHEET_HANDLE = 24  # above the panel where it is below the stage
     FILM = 64  # a picture of the filmstrip
+    TRACK = 40  # a model's lane in the arranger
+    REEL = 56  # the lane that holds all takes of a sequence
+    RULER = 22  # the seconds above the lanes
     SMALL_DIALOG = 360
     DIALOG_MAX_WIDTH = 560
     FORM_MAX_WIDTH = 760

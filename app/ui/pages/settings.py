@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 import flet as ft
 
@@ -15,8 +14,11 @@ from ...paths import app_data_dir
 from ...studio import tool_install, toolchain
 from ...studio.settings_manager import SettingsManager
 from ...version import __version__
+from .. import routes
 from ..components.form import badge, choice, group, number_input, path_input, row
+from ..components.model_card import LINKED, MANAGED, RECEIVED, source_label
 from ..components.page_frame import page_frame
+from ..components.phone import phone_row
 from ..components.shortcut_list import ShortcutList
 from ..icons import AppIcon
 from ..stores.app_state import use_shell
@@ -43,12 +45,64 @@ def _whole(shell, key: str, low: int, high: int) -> ft.Control:
 def _folders(shell) -> list[ft.Control]:
     store = shell.library
     run = shell.page.run_task
-    rows = [row(shell, Path(folder).name if store.received(folder) else folder, ft.IconButton(
-        icon=AppIcon.REMOVE, tooltip=tr("Delete", "删除", "削除") if store.received(folder) else
-        tr("Remove from the library (files stay)", "移出资源库（不删除文件）", "ライブラリから外す（ファイルは残ります）"),
-        on_click=lambda _e, f=folder: run(shell.remove_folder, f))) for folder in store.state.folders]
-    rows.append(ft.Row(controls=[ft.TextButton(tr("Add folder", "添加文件夹", "フォルダーを追加"), icon=AppIcon.ADD_FOLDER,
-                                               on_click=lambda _e: run(shell.pick_folder))]))
+    if store.state.problem:
+        return [row(shell, tr("Library unavailable", "资源库暂时不可用", "ライブラリを開けません"),
+                    ft.TextButton(tr("Retry", "重新尝试", "再試行"), on_click=lambda _e: run(store.retry)), store.state.problem)]
+    rows = []
+    rows.append(row(shell, tr("Remember model playback", "记住各模型的播放设置", "モデルごとに再生設定を記憶"),
+                    _switch(shell, "remember_playback"),
+                    tr("Reopen library models with their motion, look, speed and flip.",
+                       "下次打开库中模型时恢复动作、外观、速度和翻转。",
+                       "次に開くとき、モーション・外観・速度・反転を復元します。")))
+    for root in store.state.roots:
+        label = root.label or root.path
+        source = source_label(root.storage)
+        detail = [source, root.path] if root.storage == LINKED else [source]
+        if root.offline:
+            detail.append(tr("Folder unavailable", "文件夹不可用", "接続できません"))
+        elif root.missing:
+            detail.append(tr(f"{root.missing} missing", f"{root.missing} 个缺失", f"{root.missing} 件がありません"))
+        if root.archived:
+            detail.append(tr("Archived · files and settings kept", "已归档，保留文件和设置", "アーカイブ済み・設定を保持"))
+            control = ft.TextButton(tr("Restore", "恢复", "復元"), icon=AppIcon.UNDO,
+                                    on_click=lambda _e, i=root.id: run(store.unarchive, i))
+        else:
+            detail.append(tr(f"{root.count} models", f"{root.count} 个模型", f"{root.count} 件"))
+            remove = {LINKED: tr("Remove from library", "移出资源库", "ライブラリから外す"),
+                      MANAGED: tr("Archive copy", "归档副本", "コピーをアーカイブ"),
+                      RECEIVED: tr("Delete upload", "删除已上传文件", "アップロードを削除")}[root.storage]
+            choices = []
+            if root.storage == LINKED and not edition.remote():
+                choices.append(ft.IconButton(icon=AppIcon.LINKED, tooltip=tr("Relink folder…", "重新定位文件夹…", "フォルダーを再指定…"),
+                                             on_click=lambda _e, i=root.id: run(shell.relink_folder, i)))
+            if not edition.remote() and not root.offline:
+                choices.append(ft.IconButton(icon=AppIcon.FOLDER, tooltip=tr("Open folder", "打开所在文件夹", "フォルダーを開く"),
+                                             on_click=lambda _e, p=root.path: run(shell.reveal, p)))
+            choices.append(ft.IconButton(icon=AppIcon.REMOVE, tooltip=remove, on_click=lambda _e, p=root.path: run(shell.remove_folder, p)))
+            control = ft.Row(tight=True, spacing=Space.XS, controls=choices)
+        rows.append(row(shell, label, control, " · ".join(detail)))
+    add = tr("Add ZIP", "添加 ZIP", "ZIP を追加") if edition.android() else tr("Add folder", "添加文件夹", "フォルダーを追加")
+    choices = [ft.TextButton(add, icon=AppIcon.ADD_FOLDER, on_click=lambda _e: run(shell.pick_folder))]
+    if not edition.remote():
+        choices.append(ft.TextButton(tr("Copy to library", "复制入库", "ライブラリにコピー"), icon=AppIcon.COPY_FILES,
+                                     on_click=lambda _e: run(shell.copy_models)))
+    rows.append(ft.Row(wrap=True, controls=choices))
+    if not edition.remote():
+        busy = store.state.backing_up
+        actions = [
+            ft.OutlinedButton(tr("Backup…", "新建备份…", "バックアップ…"), key="library-backup", icon=AppIcon.SAVE,
+                              disabled=busy or bool(store.state.scanning), on_click=lambda _: run(store.backup)),
+            ft.TextButton(tr("Open data folder", "打开数据目录", "データフォルダーを開く"), icon=AppIcon.FOLDER,
+                          on_click=lambda _: run(shell.reveal, app_data_dir()))]
+        rows += [
+            ft.Divider(height=Space.LG),
+            row(shell, tr("Local backup", "本机备份", "ローカルバックアップ"), None,
+                tr("Includes library.db, preferences, private copies and archives. External model folders stay linked.",
+                   "包含数据库、设置、库内副本及归档。外部文件夹仅保留链接，原文件需另行备份。",
+                   "データベース・設定・コピー・アーカイブを保存します。リンク元のファイルは別途保管してください。")),
+            ft.Row(wrap=True, spacing=Space.MD, controls=actions)]
+        if busy:
+            rows.append(ft.ProgressBar())
     return rows
 
 
@@ -64,6 +118,12 @@ def _general(shell) -> list[ft.Control]:
                 app_config.get("text_scale"), {v: f"{v:.0%}" for v in TEXT_SCALES}, shell.set_text_scale)),
         ]),
         group(shell, tr("Library folders", "资源库文件夹", "ライブラリのフォルダー"), _folders(shell)),
+        *([] if edition.remote() else [group(shell, tr("Desktop playback", "桌面播放", "デスクトップ再生"), [
+            row(shell, tr("Desktop models", "桌面上的模型", "デスクトップのモデル"),
+                ft.OutlinedButton(tr("Manage", "管理", "管理"), icon=AppIcon.DESKTOP, on_click=lambda _e: shell.enter(routes.DESKTOP)),
+                tr("Manage floating windows and wallpaper playback on Desktop.", "在「桌面」中管理浮窗和壁纸层播放。",
+                   "「デスクトップ」でウィンドウと壁紙再生を管理します。")),
+            *([phone_row(shell)] if shell.phone.available() else [])])]),
         group(shell, tr("Rendering", "渲染", "レンダリング"), [
             row(shell, tr("Frame rate", "帧率", "フレームレート"), choice(
                 app_config.get("render_fps"), {v: f"{v}" for v in RENDER_FPS},
@@ -148,13 +208,16 @@ def _runtimes(shell) -> list[ft.Control]:
             icon=AppIcon.DELETE, tooltip=tr("Remove Cubism Core from this browser", "从本浏览器移除 Cubism Core", "このブラウザーから Cubism Core を削除"),
             on_click=lambda _e: run(shell.remove_live2d))])
     converter = toolchain.spine_converter_library() is not None
+    hint = ""
+    if not status.live2d:
+        hint = runtime_message(LIVE2D, None, status.live2d_code) if edition.remote() or not status.live2d_offered else tr(
+            "The standard desktop build includes Cubism. Manual setup requires the official SDK and a C++ compiler.",
+            "标准桌面版已内置 Cubism。手动配置需使用官方 SDK 和 C++ 编译器。",
+            "通常のデスクトップ版は Cubism を同梱しています。手動設定には公式 SDK と C++ コンパイラが必要です。")
     return [
         row(shell, "Spine", ft.Row(tight=True, spacing=Space.XS,
                                     controls=[badge(shell, v, "success" if v in status.spine else "warning") for v in SPINE_VERSIONS])),
-        row(shell, "Live2D Cubism 3–5", live2d, "" if status.live2d else runtime_message(LIVE2D, None, status.live2d_code) if edition.remote() else tr(
-            "You accept Live2D's agreements yourself; it needs the official SDK and a C++ compiler for now.",
-            "需本人接受 Live2D 协议。目前还需要官方 SDK 和 C++ 编译器。",
-            "ご自身で Live2D の契約に同意する必要があります。現在は公式 SDK と C++ コンパイラも必要です。")),
+        row(shell, "Live2D Cubism 3–5", live2d, hint),
         row(shell, tr("Spine converter", "Spine 转换器", "Spine 変換器"), badge(
             shell, ready if converter else tr("Missing", "缺失", "なし"), "success" if converter else "error"))]
 
@@ -234,8 +297,9 @@ def _about(shell) -> list[ft.Control]:
         group(shell, tr("Made with", "所用组件", "使用しているもの"), [
             row(shell, "Spine Runtimes", hint=tr("© Esoteric Software. Using them needs a Spine license of your own.", "© Esoteric Software，使用须持有自己的 Spine 许可。",
                                                  "© Esoteric Software。利用にはご自身の Spine ライセンスが必要です。")),
-            row(shell, "Live2D Cubism SDK", hint=tr("© Live2D Inc. Not part of the app; you set it up under its agreements.", "© Live2D Inc. 不随软件分发，由本人按其协议启用。",
-                                                    "© Live2D Inc. 本アプリには含まれず、契約に基づきご自身で有効化します。")),
+            row(shell, "Live2D Cubism SDK", hint=tr("© Live2D Inc. The standard desktop build includes the runtime under Live2D’s terms.",
+                                                    "© Live2D Inc. 标准桌面版内置运行时，使用须遵循 Live2D 协议。",
+                                                    "© Live2D Inc. 通常のデスクトップ版にランタイムを同梱。Live2D の規約が適用されます。")),
             row(shell, "SpineSkeletonDataConverter", hint=tr("© wang606, PolyForm Noncommercial 1.0.0: not for commercial use.", "© wang606，PolyForm Noncommercial 1.0.0，不可用于商业用途。",
                                                              "© wang606、PolyForm Noncommercial 1.0.0（商用不可）。")),
             row(shell, "AssetStudioModCLI", hint=tr("MIT. Downloaded from its publisher when you ask for it.", "MIT 许可，按需从发布者处下载。", "MIT。必要なときに配布元からダウンロードします。")),
@@ -247,6 +311,7 @@ def _about(shell) -> list[ft.Control]:
 def SettingsPage():
     shell = use_shell()
     ft.use_state(shell.library.state)
+    ft.use_state(shell.phone.state)
     section = shell.state.settings_section
     tabs = choice(section, {GENERAL: tr("General", "通用", "一般"), EDITOR: tr("Editor", "编辑器", "エディター"),
                             PROGRAMS: tr("Programs", "运行时与程序", "プログラム"), **({} if edition.remote() else {ASSISTANT: tr("AI assistant", "AI 助手", "AI")}),
@@ -255,4 +320,3 @@ def SettingsPage():
     return page_frame(shell, tr("Settings", "设置", "設定"), ft.ListView(
         key=section, expand=True, spacing=Space.XL, padding=ft.Padding.only(bottom=Space.XXL), controls=groups),
         below=ft.Row(controls=[tabs], scroll=ft.ScrollMode.AUTO), max_width=Size.FORM_MAX_WIDTH + 2 * shell.state.layout.page_padding)
-

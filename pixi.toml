@@ -1,10 +1,16 @@
 [workspace]
 name = "Fuwamado"
-version = "0.1.1"
-description = "Live2D and Spine model library and previewer for the desktop"
+version = "0.2.0"
+description = "Live2D and Spine model library and animation editor for desktop and web"
 authors = ["Moeary"]
 channels = ["conda-forge"]
-platforms = ["osx-arm64", "win-64", "linux-64"]
+platforms = [
+    "win-64", "linux-64", "linux-aarch64",
+    { name = "mac-arm", subdir = "osx-arm64", macos = "26.0" },
+    { name = "mac-intel", subdir = "osx-64", macos = "26.0" },
+    { name = "legacy-arm", subdir = "osx-arm64", macos = "14.0" },
+    { name = "legacy-intel", subdir = "osx-64", macos = "14.0" },
+]
 requires-pixi = ">=0.86.0"
 
 [activation.env]
@@ -14,9 +20,14 @@ PYTHONUTF8 = "1"
 python = "3.13.*"
 cmake = ">=3.26,<4" # compiles the Spine / Live2D bridges into .native
 
+[pypi-options]
+no-build = ["cryptography", "opencv-python-headless", "flet-anim"]
+
 [pypi-dependencies]
 flet = { version = "==1.1.4", extras = ["desktop", "cli"] }
-flet-anim = { version = "==0.8.0", extras = ["spine", "live2d", "lottie"] }
+flet-anim = { version = "==0.9.0", extras = ["spine", "live2d", "lottie", "wallpaper"] }
+flet-web = "==1.1.4"
+segno = ">=1.6.6,<2" # desktop phone pairing and the temporary --lan link
 # app/studio: package detection, PSD exchange, the MCP service
 numpy = ">=2.1,<3"
 pillow = ">=12.1"
@@ -27,12 +38,20 @@ mcp = ">=1.28,<2"
 ruff = ">=0.12"
 
 [tasks]
+local-anim = { cmd = "python scripts/tools/local_anim.py", description = "使用本地 FletAnim 源码运行应用、测试或模型验收" }
+studio = { cmd = "python scripts/tools/local_anim.py start", description = "联调工作台，使用相邻的 FletAnim 和已构建的配套运行库" }
+studio-live2d = { cmd = "python scripts/tools/local_anim.py live2d-native", description = "单独编译配套 Live2D 桥接库，保留固定版本运行库" }
+studio-native = { cmd = "python scripts/tools/local_anim.py native", description = "单独编译配套 Spine 运行库，保留固定版本运行库" }
+spine-test = { cmd = "python scripts/tools/check_spine.py", description = "用本地 Spineboy 检查真实窗口的播放、编辑与姿势导出，可加 --compact" }
+live2d-test = { cmd = "python scripts/tools/check_live2d.py", description = "用本地 Haru 模型检查真实窗口的预览、编辑与导出，可加 --compact" }
+library-test = { cmd = "python scripts/tools/check_library.py", description = "复制模型并重启，检查迁移后的资源库和真实桌面布局，可加 --compact" }
+workbench-test = { cmd = "python scripts/tools/check_workbench.py", description = "用 Lumi 检查编排、旋转与工具返回，临时放置并收回桌面模型，可加 --compact" }
 start = { cmd = "python main.py", description = "运行程序" }
-native = { cmd = "python scripts/tools/native.py", description = "编译五个 Spine 运行时到 .native（首次需要联网）" }
+native = { cmd = "python scripts/tools/native.py", description = "补齐缺少的 Spine 运行时并编译版本转换器" }
 native-live2d = { cmd = "python -m flet_anim build-live2d", description = "编译 Live2D 桥接库（需本人接受协议，并用 --sdk 指定官方 SDK）" }
 doctor = { cmd = "python -m flet_anim doctor --probe", description = "检查渲染后端" }
 models = { cmd = "python scripts/tools/models.py", description = "收集官方公开示例模型到 .models（测试用，不入库）" }
-samples = { cmd = "python -m flet_anim examples fetch spine", description = "下载 Lumi 示例模型（供测试和试用）" }
+samples = { cmd = "python -m flet_anim examples fetch spine", description = "准备 Lumi 示例模型（供测试和试用）" }
 cli = { cmd = "python -m app.studio.cli", description = "命令行解包 LPK / WPK" }
 test = { cmd = "python scripts/tools/run_tests.py", description = "并行运行测试；可加名称片段筛选" }
 check = { cmd = "ruff check main.py app scripts", description = "静态检查" }
@@ -40,22 +59,39 @@ build = { cmd = "python scripts/tools/build.py", description = "打包当前系�
 
 # The browser editions, see app/server and scripts/tools/wasm.py
 [feature.web.pypi-dependencies]
-flet-web = "==1.1.4"
 playwright = ">=1.55" # the browser checks; they use an installed Chrome, Edge or Chromium
 
 [feature.web.tasks]
+image-test = { cmd = "python scripts/tools/check_images.py", description = "用浏览器核对 GIF / WebP / APNG 的时长、循环次数、末帧和透明区域" }
 serve = { cmd = "python -m app.server", depends-on = ["web-fonts"], description = "服务端版：在本机启动，用浏览器访问（--help 查看参数）" }
 web-fonts = { cmd = "python scripts/tools/web_fonts.py", description = "下载浏览器界面用的中日韩字体（已有则跳过）" }
 build-wasm = { cmd = "python scripts/tools/wasm.py", description = "浏览器版：生成静态网站到 dist/web" }
+build-android = { cmd = "python scripts/tools/android_apk.py", description = "Android 离线版：用本地 SDK 和标准网站生成 APK，--unsigned 留给发行方签名" }
 native-wasm = { cmd = "python scripts/tools/wasm_native.py", description = "把 Spine 运行时和版本转换器编译成 WebAssembly；--live2d 另加 Live2D 桥接库" }
+
+[feature.wasm]
+platforms = ["mac-arm", "legacy-arm", "linux-64", "win-64"]
 
 [feature.wasm.dependencies]
 emscripten = "4.0.9.*" # what Pyodide 0.29 (Python 3.13) was built with: the side modules must match
 
+[feature.binaryen]
+platforms = ["mac-arm", "legacy-arm", "linux-64", "win-64"]
+
 [feature.binaryen.dependencies]
 binaryen = ">=121,<125" # conda-forge's emscripten asks for 117, which does not know the options it passes
 
+# The desktop wheels require macOS 26. The legacy environments resolve the portable wheel.
+[feature.desktop]
+platforms = ["win-64", "linux-64", "linux-aarch64", "mac-arm", "mac-intel"]
+
+[feature.legacy]
+platforms = ["legacy-arm", "legacy-intel"]
+
 [environments]
-web = ["web"]
+default = ["desktop"]
+web = ["desktop", "web"]
+legacy = ["legacy"]
+legacy-web = ["legacy", "web"]
 wasm = { features = ["wasm"], no-default-feature = true }
 binaryen = { features = ["binaryen"], no-default-feature = true }

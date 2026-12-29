@@ -13,7 +13,9 @@ def page_frame(shell, title: str, body: ft.Control, *, actions: list[ft.Control]
                below: ft.Control | None = None, back: bool = False, max_width: float = Size.GRID_MAX_WIDTH) -> ft.Control:
     """``back`` is for a page that was opened from another one."""
     padding = shell.state.layout.page_padding
-    lead = [ft.IconButton(icon=AppIcon.BACK, tooltip=tr("Back", "返回", "戻る"), on_click=lambda _e: shell.go_back())] if back else []
+    label = tr("Back", "返回", "戻る")
+    lead = [ft.IconButton(icon=ft.Icon(AppIcon.BACK, semantics_label=label), tooltip=label, key="page-back",
+                          on_click=lambda _e: shell.go_back())] if back else []
     rows: list[ft.Control] = [ft.Row(vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
         *lead, ft.Text(title, style=text_style(TYPE.page_title_compact), expand=True, max_lines=1,
                 overflow=ft.TextOverflow.ELLIPSIS),
@@ -45,5 +47,6 @@ def message(shell, icon: ft.IconData, title: str, text: str = "", *, actions: li
         parts.append(ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=Space.SM, wrap=True, controls=actions))
     return ft.Container(expand=True, alignment=ft.Alignment.CENTER, padding=Space.XL, content=ft.Container(
         width=Size.DIALOG_MAX_WIDTH,
-        content=ft.Column(tight=True, spacing=Space.MD, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        content=ft.Column(tight=True, spacing=Space.MD, scroll=ft.ScrollMode.AUTO,
+                          horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                           controls=parts)))

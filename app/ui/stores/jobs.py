@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
 from ...i18n import tr
 from ...studio.animation_editing import AnimationEditingError
 
-REFUSED = (AnimationEditingError, ValueError, OSError, RuntimeError, KeyError)  # what app/studio raises for a bad request
+REFUSED = (AnimationEditingError, ValueError, OSError, RuntimeError, KeyError, sqlite3.Error)
 
 
 class Jobs:

@@ -16,13 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Live2D is never set up here: accepting its agreements is for people, so those tests skip themselves.
+  # Probe each platform wheel without downloading private models or writing acceptance records.
   desktop:
     name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-26, ubuntu-24.04]
+        os: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -32,9 +32,9 @@ jobs:
       - uses: ./.github/actions/prepare
       - name: Check the code
         if: runner.os == 'Linux'
-        run: pixi run check
+        run: pixi run --locked check
       - name: Run the tests
-        run: pixi run test
+        run: pixi run --locked test
 
   web:
     name: Server and browser editions
@@ -46,4 +46,4 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/site
       - name: Run their tests
-        run: pixi run -e web test web
+        run: pixi run --locked -e web test web android

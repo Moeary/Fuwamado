@@ -12,13 +12,14 @@ import flet as ft
 
 from ...config import app_config
 from ...i18n import tr
+from ..layout import StageSpace
 from ..stores.app_state import use_shell
 from ..theme import palette_for
 from ..tokens import Radius, Size, Space
 from .split_handle import SplitHandle
 
 
-def use_workbench() -> Callable[[ft.Control, ft.Control, bool], ft.Control]:
+def use_workbench() -> tuple[Callable[[ft.Control, ft.Control, bool], ft.Control], StageSpace]:
     """``workbench(stage, panel, visible)``; a hook, so call it on every render of the page."""
     shell = use_shell()
     width, set_width = ft.use_state(float(app_config.get("inspector_width")))
@@ -54,7 +55,9 @@ def use_workbench() -> Callable[[ft.Control, ft.Control, bool], ft.Control]:
             ft.Container(content=handle, visible=visible, **places[1]),
             ft.Container(content=panel, visible=opened, **places[2])])
 
-    return build
+    view = shell.state.layout
+    occupied = view.inspector_width(width) + Space.SM if view.side_panel else 0
+    return build, StageSpace(view.content_width - occupied)
 
 
 def _sheet_handle(shell, on_pull: Callable[[float], None], on_end: Callable[[], None]) -> ft.Control:

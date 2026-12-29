@@ -80,8 +80,7 @@ def find_cubism_core(explicit: object = None) -> Path | None:
         return _find("tool_cubism_core", explicit, ())
     from flet_anim.live2d import runtime
 
-    name = {"win32": "Live2DCubismCore", "darwin": "libLive2DCubismCore"}.get(sys.platform, "libLive2DCubismCore")
-    return _file(Path(runtime.runtime_home()) / (name + LIBRARY_SUFFIX))
+    return _file(runtime.core_library())
 
 
 def find_photoshop(explicit: object = None) -> Path | None:

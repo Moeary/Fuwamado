@@ -9,6 +9,7 @@ from ...i18n import tr
 from ...studio import tool_install
 from ...studio.extract.models import ExtractSourceType
 from ...studio.extract.planner import ExtractTaskPlan
+from ..components.columns import add_buttons, tool_row, two_columns
 from ..components.form import badge, card, choice, note, path_input, reveal_look
 from ..components.page_frame import message, page_frame
 from ..icons import AppIcon
@@ -72,7 +73,7 @@ def _task_row(shell, task: store_module.Task) -> ft.Control:
             ft.IconButton(**reveal_look(), on_click=lambda _e: run(shell.reveal, task.output))]
     controls.append(ft.IconButton(icon=AppIcon.REMOVE, disabled=locked, tooltip=tr("Remove", "移除", "削除"),
                                   on_click=lambda _e: store.remove(plan.path)))
-    return ft.Row(key=str(plan.path), spacing=Space.SM, controls=controls)
+    return tool_row(shell, str(plan.path), controls[:2], controls[2:])
 
 
 def _add_buttons(shell) -> list[ft.Control]:
@@ -170,14 +171,11 @@ def _log(shell) -> ft.Control:
 
 
 def _files(shell) -> ft.Control:
-    wide = shell.state.layout.side_panel
     banner = _tools_banner(shell)
-    queue = ft.Column(expand=True, spacing=Space.MD, controls=[*([banner] if banner else []), _queue(shell)])
-    if not wide:
-        return ft.Column(expand=True, spacing=Space.MD, controls=[ft.Container(expand=3, content=queue), _options(shell)])
-    return ft.Row(expand=True, spacing=Space.LG, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-        queue, ft.Container(width=Size.INSPECTOR + 40, content=ft.Column(spacing=Space.MD, controls=[
-            _options(shell), *([_log(shell)] if shell.extract.state.log else [])]))])
+    options = [*([banner] if banner else []), _options(shell)]
+    if shell.extract.state.log:
+        options.append(_log(shell))
+    return two_columns(shell, _queue(shell), options)
 
 
 def _size(value: int) -> str:
@@ -244,4 +242,4 @@ def ExtractPage():
     title = tr("Extract packages", "解包资源包", "パッケージを展開") if files else tr("Steam Workshop", "Steam 创意工坊", "Steam ワークショップ")
     return page_frame(shell, title, ft.Container(
         expand=True, padding=ft.Padding.only(bottom=Space.LG), content=_files(shell) if files else _workshop(shell)),
-        actions=_add_buttons(shell) if files and state.tasks else [], back=True)
+        actions=add_buttons(shell, _add_buttons(shell)) if files and state.tasks else [], back=True)

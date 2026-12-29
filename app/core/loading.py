@@ -47,5 +47,16 @@ def load_model(path: str | Path) -> anim.Model:
         atlases = load_spine_asset(path).atlas_paths
     except SpineAssetNotFoundError:
         atlases = ()
+    if not atlases:
+        from ..studio.animation_editing import AnimationEditingError, create_animation_project
+        from .atlas_pack import ArtworkError
+
+        try:
+            project = create_animation_project(path, modern_spine=True, loose=True)
+            atlases = tuple(p for p in project.references.values() if p.suffix.lower() == ".atlas")
+        except ArtworkError:
+            raise
+        except AnimationEditingError:
+            pass  # Retain the player's own diagnostics for preview-only skeletons.
     # With several left, flet-anim's message says what is missing.
     return anim.Model.load(path, atlas=atlases[0] if len(atlases) == 1 else None)

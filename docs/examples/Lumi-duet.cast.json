@@ -1,0 +1,89 @@
+{
+  "format": "Fuwamado.Cast",
+  "version": 1,
+  "size": [
+    960,
+    540
+  ],
+  "sources": [],
+  "layers": [
+    {
+      "source": 0,
+      "clip": "idle",
+      "in": 0.0,
+      "out": 3.2,
+      "speed": 1.0,
+      "reverse": false,
+      "gain": 1.0,
+      "mute": false,
+      "delay": 0.0,
+      "plays": 1,
+      "hold": 0.0,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "mirror": false,
+      "visible": true,
+      "blend": "normal",
+      "look": "",
+      "keys": [
+        [
+          0.0,
+          -0.236,
+          -0.02,
+          0.73,
+          0.0,
+          1.0,
+          "smooth"
+        ]
+      ]
+    },
+    {
+      "source": 0,
+      "clip": "wave",
+      "in": 0.0,
+      "out": 1.6,
+      "speed": 1.0,
+      "reverse": false,
+      "gain": 1.0,
+      "mute": false,
+      "delay": 0.0,
+      "plays": 2,
+      "hold": 0.0,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "mirror": false,
+      "visible": true,
+      "blend": "normal",
+      "look": "",
+      "keys": [
+        [
+          0.0,
+          0.235,
+          0.025,
+          0.7,
+          0.0,
+          1.0,
+          "smooth"
+        ],
+        [
+          0.5,
+          0.245,
+          -0.046,
+          0.69,
+          0.0,
+          1.0,
+          "smooth"
+        ],
+        [
+          1.0,
+          0.235,
+          0.025,
+          0.7,
+          0.0,
+          1.0,
+          "smooth"
+        ]
+      ]
+    }
+  ]
+}

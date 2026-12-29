@@ -2,8 +2,8 @@
 
 Python runs in a web worker, where an ``OffscreenCanvas`` gives a WebGL context
 without a page.  ``install`` registers modules under PyOpenGL's names, so the
-renderers are the same files as on the desktop.  Every player has a context of
-its own; ``Context.use`` makes it the one the functions below act on.
+renderers are the same files as on the desktop. Players have independent
+framebuffers. Each engine shares a WebGL context within this worker.
 """
 from __future__ import annotations
 
@@ -79,13 +79,45 @@ class Context:
         self.gl.deleteTexture(self.texture)
 
     def close(self) -> None:
-        """Browsers allow some 16 contexts and end the oldest; do not wait for the garbage collector."""
         global _current
-        if extension := self.gl.getExtension("WEBGL_lose_context"):
-            extension.loseContext()
+        self.free_target()
         self.names.clear()
         if _current is self:
             _current = None
+
+
+class SpineContext(Context):
+    """The stage, cast and export frames must not compete for WebKit's context quota.
+
+    Each render request is synchronous on this worker. Spine sets its program and
+    vertex bindings once at load time, so restore those when switching players.
+    Textures, blend factors and uniforms are set for each batch by the renderer.
+    """
+
+    _base: Context | None = None
+
+    def __init__(self, width: int, height: int):
+        if self._base is None or self._base.gl.isContextLost():
+            SpineContext._base = Context(1, 1)
+        super().__init__(width, height, self._base)
+        self._bindings = None
+
+    def remember_bindings(self):
+        gl = self.gl
+        self._bindings = (gl.getParameter(gl.CURRENT_PROGRAM), gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+                          gl.getParameter(gl.ARRAY_BUFFER_BINDING))
+
+    def use(self):
+        if _current is not self and self._bindings is not None:
+            program, array, buffer = self._bindings
+            self.gl.useProgram(program)
+            self.gl.bindVertexArray(array)
+            self.gl.bindBuffer(self.gl.ARRAY_BUFFER, buffer)
+        super().use()
+
+    def close(self):
+        self._bindings = None
+        super().close()
 
 
 def _gl():

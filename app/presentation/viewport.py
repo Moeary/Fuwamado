@@ -5,6 +5,7 @@ frame spans -1…1 on both axes, x to the right and y up.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 
 ZOOM_MIN, ZOOM_MAX = 0.1, 20.0
@@ -26,6 +27,20 @@ class Viewport:
     def moved(self, dx: float, dy: float) -> Viewport:
         return replace(self, x=_clamp(self.x + dx, -OFFSET_MAX, OFFSET_MAX),
                        y=_clamp(self.y + dy, -OFFSET_MAX, OFFSET_MAX))
+
+    def frame(self, points, *, fill=.78):
+        """Center projected picture points without compounding the previous framing."""
+        visible = [(x, y) for x, y in points if math.isfinite(x) and math.isfinite(y)]
+        if not visible:
+            return None
+        x, y = zip(*visible, strict=True)
+        cx, cy = (min(x) + max(x)) / 2, (min(y) + max(y)) / 2
+        span = max(max(x) - min(x), max(y) - min(y)) / self.zoom
+        # One point still needs a little context. Keep off-canvas targets
+        # centered even when the renderer cannot pan beyond its hard limit.
+        dx, dy = (self.x - cx) / self.zoom, (self.y - cy) / self.zoom
+        zoom = max(ZOOM_MIN, min(ZOOM_MAX, 2 * fill / max(.14, span), OFFSET_MAX / max(1., abs(dx), abs(dy))))
+        return Viewport(zoom).moved(dx * zoom, dy * zoom)
 
     def zoomed(self, factor: float, at: tuple[float, float] = (0.0, 0.0)) -> Viewport:
         """Zoom while the point under ``at`` stays where it is."""
@@ -61,6 +76,18 @@ class Stage:
         w, h = self.picture
         across, down = self.width / w, self.height / h
         return min(across, down) > MISFIT or max(across, down) / min(across, down) > MISFIT
+
+    def reference(self, size, view: Viewport, captured: Viewport, *, reflected=False) -> tuple[float, float, float, float]:
+        """Move a captured stage with its model. Use the same fit for both letterbox axes."""
+        w, h = self.shown
+        sw, sh = size
+        fit = min(w / sw, h / sh)
+        ratio = view.zoom / captured.zoom
+        width, height = sw * fit * ratio, sh * fit * ratio
+        old_x = (-1 if reflected else 1) * captured.x
+        left = (self.width - width + view.x * w - old_x * width) / 2
+        top = (self.height - height - view.y * h + captured.y * height) / 2
+        return left, top, width, height
 
     def delta(self, dx: float, dy: float) -> tuple[float, float]:
         """A pointer move in logical pixels, in view units."""

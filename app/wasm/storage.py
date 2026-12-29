@@ -17,11 +17,11 @@ import pyodide_js
 from pyodide.ffi import create_proxy, to_js
 
 from ..ui.services import transfer
+from .saving import Saves
 
 _log = logging.getLogger(__name__)
 
 DATA = "/data"  # as main.py sets FUWAMADO_DATA_DIR
-LOOK = 2.0  # seconds between looks for changes
 LOCK = "fuwamado-data"
 
 _keep: list = []  # proxies JavaScript calls later
@@ -33,6 +33,8 @@ def _sync(load: bool) -> asyncio.Future:
 
     def finished(error=None) -> None:
         proxy.destroy()
+        if done.done():
+            return
         if error:
             done.set_exception(OSError(f"The browser's storage failed: {error}"))
         else:
@@ -82,24 +84,20 @@ def _state() -> tuple[int, int, int]:
     return count, size, latest
 
 
-async def keep_saving(on_error) -> None:
-    """Runs as long as the app."""
+def keep_saving(page, library, on_error) -> None:
+    """Only the tab holding the data lock writes, including on Android."""
     if not owner:
         return
-    saved, failed = _state(), False
-    while True:
-        await asyncio.sleep(LOOK)
-        now = _state()
-        if now == saved:
-            continue
-        try:
-            await _sync(False)
-            saved, failed = now, False
-        except OSError as exc:
-            _log.warning("%s", exc)
-            if not failed:
-                on_error(exc)
-            failed = True
+    saves = Saves(_state, lambda: _sync(False), on_error)
+
+    async def changed(_event):
+        if not page.app_visible:
+            saves.request()
+
+    page.on_app_lifecycle_state_change = changed
+    library.on_change = saves.request
+    page.run_task(saves.run)
+    page.update()
 
 
 # ── folders from send.html ───────────────────────────────────────────────────

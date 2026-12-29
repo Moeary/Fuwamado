@@ -49,6 +49,7 @@ class RecoveryCapture:
     selections: object = None
     workspace: Path | None = None
     projects: object = None
+    editor_timeline: dict | None = None
 
     def close(self):
         if self.kind == "live2d":
@@ -58,12 +59,14 @@ class RecoveryCapture:
 
     def write(self, target):
         if self.kind == "spine":
-            return Path(self.request.save_copy(target)["model_path"])
+            return Path(self.request.save_copy(target, editor_timeline=self.editor_timeline)["model_path"])
         model = self.request.write(target)
         manifest = target / "lpk_live2d_editor.json"
         data = json.loads(manifest.read_text(encoding="utf-8"))
         data["skins"] = self.skins
         data["named_selections"] = self.selections
+        if self.editor_timeline is not None:
+            data["editor_timeline"] = self.editor_timeline
         for relative, blob in self.skin_blobs.items():
             path = _inside(target, relative)
             path.parent.mkdir(parents=True, exist_ok=True)

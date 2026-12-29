@@ -146,7 +146,7 @@ def show_guide(shell, text: str, on_copy, on_save) -> None:
             ft.Markdown(text, selectable=True, extension_set=ft.MarkdownExtensionSet.GITHUB_WEB)])),
         actions=[ft.TextButton(tr("Copy", "复制", "コピー"), icon=AppIcon.COPY, on_click=lambda _e: on_copy()),
                  ft.TextButton(tr("Save…", "保存…", "保存…"), icon=AppIcon.SAVE, on_click=lambda _e: on_save()),
-                 ft.FilledButton(tr("Close", "关闭", "閉じる"), on_click=lambda _e: shell.page.pop_dialog())]))
+                 ft.FilledButton(tr("Close", "关闭", "閉じる"), on_click=lambda _e: shell.dismiss_dialog())]))
 
 
 __all__ = ["TriggerPicker", "show_guide", "show_mapping", "show_package", "thumbnail"]

@@ -5,11 +5,44 @@ import sys
 from collections.abc import Mapping
 
 DEFAULTS: dict[str, str] = {
+    "commands": "Mod+Shift+P",
     "undo": "Mod+Z",
     "redo": "Mod+Shift+Z",
     "save": "Mod+S",
     "play": "Space",
+    "previous_frame": ",",
+    "next_frame": ".",
+    "previous_key": "[",
+    "next_key": "]",
+    "jump_time": "Mod+J",
+    "camera": "C",
+    "camera_key": "Shift+C",
+    "record": "R",
+    "pose_library": "P",
+    "guides": "G",
+    "onion": "Shift+O",
+    "pin_reference": "Shift+G",
+    "show_reference": "Alt+G",
+    "mark_in": "I",
+    "mark_out": "O",
+    "clear_range": "Alt+X",
+    "edit_range": "Alt+R",
+    "next_action": "Shift+Arrow Right",
+    "previous_action": "Shift+Arrow Left",
     "add_key": "K",
+    "key_overview": "D",
+    "event_list": "E",
+    "previous_event": "Alt+[",
+    "next_event": "Alt+]",
+    "motion_settings": "Mod+T",
+    "import_motion": "Mod+I",
+    "copy_keys": "Mod+C",
+    "cut_keys": "Mod+X",
+    "paste_keys": "Mod+V",
+    "nudge_left": "Alt+Arrow Left",
+    "nudge_right": "Alt+Arrow Right",
+    "snap": "S",
+    "key_manual": "Mod+K",
     "delete_key": "Delete",
     "new_animation": "Mod+N",
     "copy_animation": "Mod+D",
@@ -36,11 +69,12 @@ DEFAULTS: dict[str, str] = {
     "zoom_in": "Mod+=",
     "zoom_out": "Mod+-",
     "zoom_fit": "Mod+0",
+    "zoom_focus": "Shift+F",
     "next_model": "Arrow Right",
     "previous_model": "Arrow Left",
     "immersive": "F",
 }
-PREVIEW = ("next_model", "previous_model", "immersive")  # only while looking at a model
+PREVIEW = ("next_model", "previous_model", "immersive", "next_action", "previous_action")  # only while looking at a model
 MODIFIERS = ("Mod", "Alt", "Shift")
 _NAMES = {" ": "Space", "Backspace": "Delete", "Numpad Enter": "Enter"}  # a Mac's Delete key is Backspace
 

@@ -314,6 +314,9 @@ class DetachedExportTests(_AppearanceFixture, unittest.TestCase):
         session.delete_motion("Idle[1]")
         session.create_motion("New", 1)
         session.set_keyframes("New", "ParamAngleY", [{"time": 0, "value": 12}])
+        mesh = session.mesh_data["drawables"][0]["id"]
+        session.save_named_selection("Detail", [mesh])
+        session.set_drawable_opacity([mesh], .4)
         session.create_motion("Empty", 1)
         session.replace_texture(0, self.candidate.parent / "texture.png")
         yellow = self.root / "yellow.png"
@@ -324,6 +327,7 @@ class DetachedExportTests(_AppearanceFixture, unittest.TestCase):
         self.addCleanup(request.close)
         self.assertTrue(session.parameter_preview_pending)
         old = session.export_snapshot(self.root / "rich_old")
+        session.delete_named_selection("Detail")
         new = request.write(self.root / "rich_new")
         self.assertEqual(hashes(old.parent), hashes(new.parent))
         result = json.loads(new.read_text(encoding="utf-8"))
@@ -333,7 +337,13 @@ class DetachedExportTests(_AppearanceFixture, unittest.TestCase):
         self.assertEqual(modified_item["Command"], "keep_displayed_command")
         self.assertEqual(modified_item["FadeInTime"], .7)
         self.assertEqual(len(result["FileReferences"]["Motions"]["Idle"]), 2)
-        self.assertEqual(json.loads((new.parent / EDITOR_MANIFEST).read_text(encoding="utf-8"))["pose_parameters"], {"ParamAngleY": 14})
+        metadata = json.loads((new.parent / EDITOR_MANIFEST).read_text(encoding="utf-8"))
+        self.assertEqual(metadata["pose_parameters"], {"ParamAngleY": 14})
+        self.assertEqual(metadata["named_selections"], {"Detail": [mesh]})
+        self.assertEqual(metadata["preview_drawable_opacity"], {mesh: .4})
+        motion_path = result["FileReferences"]["Motions"]["New"][0]["File"]
+        self.assertEqual(metadata["single_keys"][motion_path], {"ParamAngleY": [0, 12]})
+        self.assertEqual(json.loads((new.parent / motion_path).read_text())["Curves"][0]["Segments"], [0, 12, 0, 1, 12])
         self.assertEqual(before_hashes, hashes(model.parent))
 
     def test_worker_core_is_fresh_and_not_live_session_core(self):

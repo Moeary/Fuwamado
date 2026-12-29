@@ -9,7 +9,7 @@ from __future__ import annotations
 import hmac
 import html
 from http.cookies import CookieError, SimpleCookie
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote_from_bytes, unquote, urlsplit
 
 MIN_TOKEN = 16
 _SAFE = ("GET", "HEAD", "OPTIONS")
@@ -40,13 +40,19 @@ class Guard:
             morsel = SimpleCookie(headers.get("cookie", "")).get(self.cookie)
         except CookieError:
             return False
-        return morsel is not None and self._right(morsel.value)
+        return morsel is not None and self._right(unquote(morsel.value))
 
     @staticmethod
     def _own_origin(headers: dict[str, str]) -> bool:
         """A page of another site, or of another port of this computer, may not act with the cookie."""
         origin = headers.get("origin")
-        return origin is None or urlsplit(origin).netloc == headers.get("host", "")
+        if origin is None:
+            return True
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            return False
+        return parsed.scheme in ("http", "https") and bool(parsed.netloc) and parsed.netloc == headers.get("host")
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -79,7 +85,7 @@ class Guard:
             await _answer(send, 401, _PAGE.format(text=html.escape(_WRONG)))
             return
         secure = "; Secure" if scope.get("scheme") == "https" else ""
-        cookie = f"{self.cookie}={self._token.decode()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000{secure}"
+        cookie = f"{self.cookie}={quote_from_bytes(self._token, safe='')}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000{secure}"
         # Not a redirect status: after a link from elsewhere the browser would keep the strict cookie back.
         await _answer(send, 200, '<!DOCTYPE html><meta charset="utf-8"><link rel="icon" href="data:,"><meta http-equiv="refresh" content="0;url=/"><title>Fuwamado</title>',
                       (b"set-cookie", cookie.encode("latin-1")))
@@ -97,7 +103,10 @@ async def _form_token(receive) -> str:
 
 async def _answer(send, status: int, text: str, *more: tuple[bytes, bytes]) -> None:
     body = text.encode()
+    # With no-referrer a browser can submit the login form with Origin: null.
+    # Send just the origin on the form, never the path or a token in the query.
+    policy = b"strict-origin" if status == 401 else b"no-referrer"
     await send({"type": "http.response.start", "status": status, "headers": [
         (b"content-type", b"text/html; charset=utf-8"), (b"content-length", str(len(body)).encode()), (b"cache-control", b"no-store"),
-        (b"referrer-policy", b"no-referrer"), (b"x-content-type-options", b"nosniff"), *more]})
+        (b"referrer-policy", policy), (b"x-content-type-options", b"nosniff"), *more]})
     await send({"type": "http.response.body", "body": body})

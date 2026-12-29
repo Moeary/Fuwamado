@@ -5,7 +5,7 @@ import flet as ft
 
 from ...i18n import tr
 from ...studio.live2d_editor_session import Live2DEditorSession
-from ..components.columns import two_columns
+from ..components.columns import add_buttons, two_columns
 from ..components.form import badge, card, job_bar, note, reveal_look, text_input
 from ..components.page_frame import message
 from ..components.tool_dialogs import TriggerPicker, thumbnail
@@ -13,8 +13,6 @@ from ..icons import AppIcon
 from ..stores.app_state import use_shell
 from ..theme import text_style
 from ..tokens import TYPE, Space
-
-WIDE = 1200  # below it the buttons get a line of their own
 
 
 def _skin(shell, model: dict, index: int, count: int) -> ft.Control:
@@ -29,7 +27,7 @@ def _skin(shell, model: dict, index: int, count: int) -> ft.Control:
     if model.get("warnings"):
         marks.append(badge(shell, tr("Notes", "提示", "注意"), "warning", "\n".join(model["warnings"])))
     model_id = model["id"]
-    actions = ft.Row(spacing=0, tight=True, controls=[
+    actions = ft.Row(spacing=0, run_spacing=0, wrap=True, controls=[
         ft.IconButton(icon=AppIcon.MODEL, tooltip=tr("Preview", "预览此皮肤", "プレビュー"), disabled=busy, on_click=lambda _e: run(tooling.preview_mod, model_id)),
         ft.IconButton(icon=AppIcon.MAPPING, tooltip=tr("Which picture replaces which texture", "贴图映射", "テクスチャの割り当て"), disabled=busy or main,
                       on_click=lambda _e: tooling.map_mod_model(model)),
@@ -41,11 +39,11 @@ def _skin(shell, model: dict, index: int, count: int) -> ft.Control:
                       on_commit=lambda v: shell.try_now(tr("Could not rename", "重命名失败", "名前を変更できません"), store.rename_skin, model_id, v))
     about = ft.Row(spacing=Space.SM, controls=[*marks, ft.Container(expand=True, tooltip=model.get("source_path") or None, content=note(
         shell, f"{details}  ·  {model.get('source_path', '')}", lines=1))])
-    wide = shell.state.layout.width >= WIDE
-    return ft.Row(key=model_id, spacing=Space.MD, controls=[
+    info = ft.Row(spacing=Space.MD, controls=[
         thumbnail(shell, textures[0], 72) if textures else ft.Icon(AppIcon.NO_PICTURE),
         ft.Column(expand=True, tight=True, spacing=Space.XS, controls=[
-            ft.Row(controls=[name, *([actions] if wide else [])]), about, *([] if wide else [actions])])])
+            ft.Row(controls=[name]), about])])
+    return ft.Column(key=model_id, tight=True, spacing=Space.XS, controls=[info, actions])
 
 
 def _projects(shell) -> ft.Control:
@@ -100,7 +98,7 @@ def ModTool():
     else:
         main = card(shell, [
             ft.Row(spacing=Space.SM, controls=[ft.Text(store.project.project_name, expand=True, style=text_style(TYPE.subtitle), max_lines=1,
-                                                       overflow=ft.TextOverflow.ELLIPSIS), *add]),
+                                                       overflow=ft.TextOverflow.ELLIPSIS), *add_buttons(shell, add)]),
             ft.ListView(expand=True, spacing=Space.LG, controls=[_skin(shell, m, i, len(models)) for i, m in enumerate(models)])], expand=True)
     side: list[ft.Control] = [_projects(shell)]
     if models:

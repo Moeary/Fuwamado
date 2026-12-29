@@ -80,6 +80,11 @@ def titles(actions: Sequence) -> tuple[Title, ...]:
     return tuple(result)
 
 
+def matches(action, title: Title, query: str) -> bool:
+    """Search both the translated title and the model's original label."""
+    return action.matches(query, alias=title.text)
+
+
 def answers(actions: Iterable, places: Iterable[str], current: int | None = None) -> tuple[int, ...]:
     """The motions that fit a click: those for the place that was hit, else any that is made for touching."""
     hit = {PLACES[w] for place in places for w in words(place) if w in PLACES}

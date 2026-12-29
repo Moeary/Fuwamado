@@ -19,8 +19,47 @@ from typing import Any
 
 from app.studio.animation_editing import (
     AnimationEditingError, AnimationEditingProject, INVENTORY_FORMAT,
-    PROJECT_FORMAT, _MANIFEST, _asset, _motion_meta, _relative, _rename_directory,
+    PROJECT_FORMAT, _MANIFEST, _asset, _edited_motion_path, _playable_copy, _relative, _rename_directory,
 )
+
+
+def merged_entry(original: dict, entry: dict) -> dict:
+    """Apply the editable fields to vendor metadata, including explicit removal of a sound."""
+    result = dict(original)
+    for key in ("Sound", "FadeInTime", "FadeOutTime"):
+        if key in entry:
+            result[key] = entry[key]
+        else:
+            result.pop(key, None)
+    return result
+
+
+def update_motion_entry(project, groups: dict, originals: dict, name: str, relative: str) -> None:
+    """Keep opaque vendor fields and motion commands when replacing a sound or file."""
+    group, index = project.bindings[name]
+    original = originals.get((group, index))
+    items = groups.setdefault(group, [])
+    editable = project.document["FileReferences"].get("Motions", {}).get(group, [])
+    entry = editable[index] if index < len(editable) else {}
+    if original is None:
+        items.append({"FadeInTime": 0.0, "FadeOutTime": 0.0, **entry, "File": relative})
+    else:
+        items[original] = dict(merged_entry(items[original], entry), File=relative)
+
+
+def single_key_tracks(project: AnimationEditingProject, written: dict[str, str], target="Parameter") -> dict:
+    """Keep one authored key in the project even when the SDK requires a whole segment."""
+    saved = {}
+    for name, motion in project.motions.items():
+        keys = {c["Id"]: c["Segments"] for c in motion["Curves"]
+                if c["Target"] == target and len(c["Segments"]) == 2}
+        if keys:
+            relative = written.get(name)
+            if relative is None:
+                group, index = project.bindings[name]
+                relative = project.document["FileReferences"]["Motions"][group][index]["File"]
+            saved[relative] = keys
+    return saved
 
 
 class WorkspaceAssetLifetime:
@@ -115,6 +154,7 @@ class Live2DExportSnapshotRequest:
     output_dir: Path | None = None
     _drawable_visibility: dict = field(default_factory=dict, repr=False, compare=False)
     _drawable_opacity: dict = field(default_factory=dict, repr=False, compare=False)
+    _named_selections: dict = field(default_factory=dict, repr=False, compare=False)
 
     def close(self):
         self._lease.close()
@@ -164,32 +204,25 @@ class Live2DExportSnapshotRequest:
         document = copy.deepcopy(self._original_document)
         groups = document["FileReferences"].setdefault("Motions", {})
         generated = {}
+        written = {}
+        reserved = {p.casefold() for p in references}
         for name in sorted(project.modified):
-            relative = f"edited_motions/{hashlib.sha256(name.encode()).hexdigest()[:12]}.motion3.json"
-            if relative.casefold() in {value.casefold() for value in references}:
-                raise AnimationEditingError(f"Generated motion would overwrite a source asset: {relative}")
-            motion = copy.deepcopy(project.motions[name])
-            if motion["Curves"]:
-                _motion_meta(motion)
+            relative = written[name] = _edited_motion_path(name, reserved)
+            motion = _playable_copy(project.motions[name])
             generated[relative] = motion
-            group, index = project.bindings[name]
-            original_index = self._original_bindings.get((group, index))
-            if original_index is None:
-                item = {"File": relative, "FadeInTime": 0.0, "FadeOutTime": 0.0}
-                if motion["Curves"]:
-                    editable_items = project.document["FileReferences"].get("Motions", {}).get(group, [])
-                    if index < len(editable_items):
-                        item = dict(editable_items[index], File=relative)
-                groups.setdefault(group, []).append(item)
-            else:
-                original_items = groups.setdefault(group, [])
-                original_items[original_index] = dict(original_items[original_index], File=relative)
+            update_motion_entry(project, groups, self._original_bindings, name, relative)
         for group, index in sorted(self._deleted_original_bindings, reverse=True):
             items = groups.get(group, [])
             if index < len(items):
                 items.pop(index)
 
         moc = _asset(project.source_root, document["FileReferences"]["Moc"])
+        from app.studio.expression_editing import materialize_expressions
+        from app.studio.live2d_setup import materialize_setup
+        from app.studio.physics_editing import materialize_physics
+        generated.update(materialize_expressions(project, document, reserved))
+        generated.update(materialize_physics(project, document, reserved))
+        generated.update(materialize_setup(project, document, reserved))
         generated["model.json"] = document
         generated["live2d_parameter_inventory.json"] = {
             "format": INVENTORY_FORMAT, "version": 1,
@@ -222,17 +255,31 @@ class Live2DExportSnapshotRequest:
         except Exception:
             pass
         generated["model.drawables.json"] = mesh
-        generated["lpk_live2d_editor.json"] = {
+        state = {
             "format": "LpkUnpacker.Live2DEditor", "version": 2,
             "source_path": str(self._source_path), "pose_parameters": copy.deepcopy(self._parameters),
             "preview_part_opacity": copy.deepcopy(self._parts), "warnings": list(self._warnings),
             "authoring_source": None, "model": "model.json", "projects": {},
-            "skin_at_export": copy.deepcopy(self._skin_at_export),
         }
+        from app.studio import live2d_colors
+        from app.studio.camera import live_cameras
+        live2d_colors.write(state, project, self._original_bindings, self._deleted_original_bindings)
+        if cameras := live_cameras(project, self._original_bindings, self._deleted_original_bindings):
+            state["cameras"] = cameras
+        if keys := single_key_tracks(project, written):
+            state["single_keys"] = keys
+        if keys := single_key_tracks(project, written, "PartOpacity"):
+            state["single_part_keys"] = keys
+        if keys := single_key_tracks(project, written, "Model"):
+            state["single_model_keys"] = keys
+        if self._named_selections:
+            state["named_selections"] = self._named_selections
         if self._drawable_visibility:
-            generated["lpk_live2d_editor.json"]["preview_drawable_visibility"] = dict(self._drawable_visibility)
+            state["preview_drawable_visibility"] = dict(self._drawable_visibility)
         if self._drawable_opacity:
-            generated["lpk_live2d_editor.json"]["preview_drawable_opacity"] = dict(self._drawable_opacity)
+            state["preview_drawable_opacity"] = dict(self._drawable_opacity)
+        state["skin_at_export"] = copy.deepcopy(self._skin_at_export)
+        generated["lpk_live2d_editor.json"] = state
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".lpk-live2d-snapshot-", dir=output.parent) as temporary:
             stage = Path(temporary) / "package"

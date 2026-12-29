@@ -75,6 +75,14 @@ class SpinePreviewTests(unittest.TestCase):
                                          [self.asset_dir / "coin.atlas", expected])
         self.assertEqual(result, [expected])
 
+    def test_unity_suffixes_and_exact_match(self):
+        skeleton = self.asset_dir / "Hero-ess.skel.bytes"
+        plain = self.asset_dir / "hero.atlas.txt"
+        pma = self.asset_dir / "hero-pma.atlas.bytes"
+        exact = self.asset_dir / "hero-ess.atlas"
+        self.assertEqual(_match_skeleton_atlases(skeleton, None, [pma, plain]), [plain])
+        self.assertEqual(_match_skeleton_atlases(skeleton, None, [pma, plain, exact]), [exact])
+
     def test_asset_version_and_metadata_are_resolved(self):
         asset = load_spine_asset(self.asset_dir)
         self.assertEqual(asset.spine_version, "3.8.75")

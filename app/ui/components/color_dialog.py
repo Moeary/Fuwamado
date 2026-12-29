@@ -47,7 +47,7 @@ def _Form(start: str, on_pick):
 
     def done(_event) -> None:
         shell.typing = False
-        shell.page.pop_dialog()
+        shell.dismiss_dialog()
         on_pick(color)
 
     return ft.Column(tight=True, spacing=Space.MD, controls=[
@@ -56,7 +56,7 @@ def _Form(start: str, on_pick):
         *(channel(i, name) for i, name in enumerate("RGB")),
         text_input(shell, tr("Hex", "十六进制", "16 進数"), color, entered, width=140, key=f"hex:{color}"),
         ft.Row(alignment=ft.MainAxisAlignment.END, controls=[
-            ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: shell.page.pop_dialog()),
+            ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: shell.dismiss_dialog()),
             ft.FilledButton(tr("Use", "使用", "使う"), on_click=done)])])
 
 

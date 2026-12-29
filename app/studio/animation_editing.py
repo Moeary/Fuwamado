@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Mapping, Sequence
 
+from app.studio.motion_fixed import prepare_playback
+
 
 class AnimationEditingError(ValueError):
     """Invalid input, unsupported data or unsafe output location."""
@@ -33,6 +35,28 @@ class AnimationEditingError(ValueError):
 INVENTORY_FORMAT = "LpkUnpacker.Live2DParameterInventory"
 PROJECT_FORMAT = "LpkUnpacker.AnimationEditingProject"
 _MANIFEST = "lpk_animation_project.json"
+
+
+def _edited_motion_path(name: str, reserved: set[str]) -> str:
+    """Re-editing a saved copy may already have reserved this motion's name."""
+    stem = "edited_motions/" + hashlib.sha256(name.encode()).hexdigest()[:12]
+    relative, index = f"{stem}.motion3.json", 1
+    while relative.casefold() in reserved:
+        index += 1
+        relative = f"{stem}-{index}.motion3.json"
+    reserved.add(relative.casefold())
+    return relative
+
+
+def _playable_copy(motion: dict) -> dict:
+    """Adapt a detached motion, leaving its editable keys and project history intact."""
+    data = copy.deepcopy(motion)
+    try:
+        prepare_playback(data)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise AnimationEditingError(f"Invalid Cubism motion: {exc}") from exc
+    _motion_meta(data)
+    return data
 
 
 def _rename_directory(source: Path, output: Path) -> None:
@@ -262,10 +286,12 @@ def _motion_meta(data: dict[str, Any]) -> None:
 
 def _duration(data: Any) -> float:
     if isinstance(data, dict):
-        own = _number(data["time"], "time") if "time" in data else 0.0
+        # Bone, slot or skin names may themselves be "time".
+        timestamp = "time" in data and not isinstance(data["time"], (dict, list))
+        own = _number(data["time"], "time") if timestamp else 0.0
         if own < 0:
             raise AnimationEditingError("Keyframe time must be nonnegative.")
-        return max([own] + [_duration(v) for k, v in data.items() if k != "time"])
+        return max([own] + [_duration(v) for k, v in data.items() if not timestamp or k != "time"])
     if isinstance(data, list):
         return max([0.0] + [_duration(v) for v in data])
     return 0.0
@@ -288,6 +314,11 @@ class AnimationEditingProject:
     settings: dict[str, dict[str, Any]] = field(default_factory=dict)
     modified: set[str] = field(default_factory=set)
     warnings: list[str] = field(default_factory=list)
+    expression_edits: dict[str, dict | None] = field(default_factory=dict)
+    physics_edit: dict = field(default_factory=dict)
+    pose_edit: dict | None = None
+    setup_fields: tuple[str, ...] = ()
+    colors: list[dict] = field(default_factory=list)
 
     def _animation(self, name: str) -> dict[str, Any]:
         animations = self.motions if self.kind == "live2d" else self.document.get("animations", {})
@@ -364,7 +395,10 @@ class AnimationEditingProject:
         original = copy.deepcopy(self._animation(source_name))
         summary = self._summary(source_name)
         self.create_animation(new_name, duration=max(float(summary["duration"]), 1 / 30),
-                              loop=bool(summary["loop"]))
+                              loop=bool(summary["loop"]), fps=self.settings.get(source_name, {}).get("fps", 30))
+        for setting in ("camera", "colors"):
+            if setting in self.settings.get(source_name, {}):
+                self.settings[new_name][setting] = copy.deepcopy(self.settings[source_name][setting])
         if self.kind == "live2d":
             self.motions[new_name] = original
             self.settings[new_name]["duration"] = original["Meta"]["Duration"]
@@ -395,7 +429,7 @@ class AnimationEditingProject:
                 if curve is not None and curve != "stepped":
                     frame["curve"] = curve
                 if channel == "rotate":
-                    frame["angle"] = frame.pop("value", 0.0) if self.version.startswith("4.0.") else frame.get("angle", 0.0)
+                    frame["angle"] = frame.pop("value", 0.0) if self.version.startswith("4.") else frame.get("angle", 0.0)
                 else:
                     frame.setdefault("x", 1.0 if channel == "scale" else 0.0)
                     frame.setdefault("y", 1.0 if channel == "scale" else 0.0)
@@ -463,7 +497,7 @@ class AnimationEditingProject:
                 output = {k: v for k, v in frame.items() if k != "interpolation"}
                 if frame["interpolation"] == "stepped":
                     output["curve"] = "stepped"
-                if channel == "rotate" and self.version.startswith("4.0."):
+                if channel == "rotate" and self.version.startswith("4."):
                     output["value"] = output.pop("angle")
                 encoded.append(output)
             animation.setdefault("bones", {}).setdefault(target, {})[channel] = encoded
@@ -487,14 +521,10 @@ class AnimationEditingProject:
         animation_paths = []
         if self.kind == "live2d":
             model_rel = _relative(self.model_path.relative_to(self.source_root).as_posix())
+            reserved = {p.casefold() for p in references}
             for name in sorted(self.modified):
-                digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
-                rel = f"edited_motions/{digest}.motion3.json"
-                if rel.casefold() in {p.casefold() for p in references}:
-                    raise AnimationEditingError(f"Generated motion would overwrite a source asset: {rel}")
-                data = copy.deepcopy(self.motions[name])
-                _motion_meta(data)
-                generated[rel] = data
+                rel = _edited_motion_path(name, reserved)
+                generated[rel] = _playable_copy(self.motions[name])
                 group, index = self.bindings[name]
                 groups = document["FileReferences"].setdefault("Motions", {})
                 items = groups.setdefault(group, [])
@@ -580,7 +610,7 @@ def _live2d_references(project: AnimationEditingProject, value: Any, key: str = 
         _add_reference(project, relative)
 
 
-def _spine_assets(project: AnimationEditingProject) -> None:
+def _spine_assets(project: AnimationEditingProject, *, loose=False) -> None:
     from app.studio.spine_atlas import parse_atlas
     wrapper = project.wrapper
     atlas_paths = []
@@ -616,7 +646,7 @@ def _spine_assets(project: AnimationEditingProject) -> None:
             rel = (atlas.parent.relative_to(project.source_root) / _relative(page.name)).as_posix()
             _add_reference(project, rel)
     events = project.document.get("events", {})
-    audio_root = project.document.get("skeleton", {}).get("audio", "")
+    audio_root = project.document.get("skeleton", {}).get("audio") or ""
     for event in events.values():
         if isinstance(event, dict) and event.get("audio"):
             _add_reference(project, str(PurePosixPath(audio_root) / _relative(event["audio"])))
@@ -628,8 +658,18 @@ def _spine_assets(project: AnimationEditingProject) -> None:
                 return True
             return any(has_renderable_attachments(child) for child in value.values())
         return isinstance(value, list) and any(has_renderable_attachments(child) for child in value)
-    if not atlas_paths and has_renderable_attachments(project.document.get("skins", [])):
+    if not atlas_paths and loose and not wrapper:
+        from app.core.atlas_pack import temporary
+        for generated in temporary(project.model_path, project.document):
+            if generated.name in project.references:
+                raise AnimationEditingError("Temporary atlas name collision.")
+            project.references[generated.name] = generated
+        project.warnings.append("Generated a temporary texture atlas for this model.")
+    elif not atlas_paths and has_renderable_attachments(project.document.get("skins", [])):
         raise AnimationEditingError("Renderable Spine attachments require a texture atlas; no atlas was found.")
+
+
+INHERIT_MODES = ("normal", "onlyTranslation", "noRotationOrReflection", "noScale", "noScaleOrReflection")
 
 
 def _validate_spine_timelines(document: dict[str, Any], version: str) -> None:
@@ -644,11 +684,16 @@ def _validate_spine_timelines(document: dict[str, Any], version: str) -> None:
             raise AnimationEditingError("Invalid Spine slot name/bone reference.")
         slot_names.add(slot["name"])
     allowed_channels = {"translate", "rotate", "scale", "shear"}
-    if version.startswith("4.0."):
+    if version.startswith("4."):
         allowed_channels.update({"translatex", "translatey", "scalex", "scaley", "shearx", "sheary"})
+    if version.startswith(("4.2.", "4.3.")):
+        allowed_channels.add("inherit")
     for name, animation in document.get("animations", {}).items():
         if not isinstance(animation, dict):
             raise AnimationEditingError(f"Invalid Spine animation: {name}")
+        if any(field in animation for field in ("draworder", "drawOrder", "drawOrderFolder")):
+            from . import spine_order
+            spine_order.validate(animation, [s["name"] for s in slots], version)
         bones = animation.get("bones", {})
         if not isinstance(bones, dict):
             raise AnimationEditingError(f"Invalid bone timelines in animation: {name}")
@@ -666,6 +711,10 @@ def _validate_spine_timelines(document: dict[str, Any], version: str) -> None:
                     if time < 0 or time <= last:
                         raise AnimationEditingError("Spine keyframe times must increase strictly and be nonnegative.")
                     last = time
+                    if channel == "inherit":
+                        if frame.get("inherit", "normal") not in INHERIT_MODES or "curve" in frame:
+                            raise AnimationEditingError(f"Invalid Spine inheritance key: {bone}")
+                        continue
                     for key in ("x", "y", "angle", "value"):
                         if key in frame:
                             _number(frame[key], f"{bone}.{key}")
@@ -678,7 +727,7 @@ def _validate_spine_timelines(document: dict[str, Any], version: str) -> None:
                             for key, default in (("c2", 0), ("c3", 1), ("c4", 1)):
                                 _number(frame.get(key, default), f"Bezier {key}")
                         else:
-                            if not isinstance(curve, list) or len(curve) not in ({4, 8} if version.startswith("4.0.") else {4}):
+                            if not isinstance(curve, list) or len(curve) not in ({4, 8} if version.startswith("4.") else {4}):
                                 raise AnimationEditingError("Unsupported Spine interpolation curve.")
                             for coordinate in curve:
                                 _number(coordinate, "Bezier control coordinate")
@@ -751,8 +800,8 @@ def _create_live2d_project(source: Path, data: dict[str, Any], *,
 
 
 def create_animation_project(model_path: str | os.PathLike[str], *,
-                             parameter_inventory_path: str | os.PathLike[str] | None = None
-                             ) -> AnimationEditingProject:
+                             parameter_inventory_path: str | os.PathLike[str] | None = None,
+                             modern_spine: bool = False, loose: bool = False) -> AnimationEditingProject:
     source = Path(model_path).expanduser().resolve()
     if not source.is_file():
         raise AnimationEditingError(f"Select one existing model JSON or skeleton file: {source}")
@@ -771,24 +820,32 @@ def create_animation_project(model_path: str | os.PathLike[str], *,
         from app.studio.spine_preview import read_spine_version
         from app.studio.spine_converter import discover_native_converter, _run_native_converter
         version = read_spine_version(skeleton)
-        if not re.fullmatch(r"(?:3\.8|4\.0)\.\d+", version or ""):
-            raise AnimationEditingError(f"Unsupported Spine version: {version!r}; only 3.8 and 4.0 are editable.")
-        converter = discover_native_converter()
-        if converter is None:
-            raise AnimationEditingError("Bundled native Spine converter is unavailable.")
-        with tempfile.TemporaryDirectory(prefix="lpk-animation-skel-") as temporary:
-            converted = Path(temporary) / "skeleton.json"
-            _, _, diagnostic, code = _run_native_converter(converter, skeleton, converted, version, False)
-            if code != 0:
-                raise AnimationEditingError(f"Spine binary-to-JSON conversion failed: {diagnostic}")
-            document = _read_json(converted)
-            if document.get("skeleton", {}).get("spine") != version:
-                raise AnimationEditingError("Native conversion unexpectedly changed the Spine version.")
+        if modern_spine and (version or "").startswith("4.3."):
+            from app.core import spine_binary
+            document = spine_binary.read(skeleton)
+            version = document["skeleton"]["spine"]
+        else:
+            binary_versions = r"(?:3\.8|4\.[012])\.\d+" if modern_spine else r"(?:3\.8|4\.0)\.\d+"
+            if not re.fullmatch(binary_versions, version or ""):
+                raise AnimationEditingError(f"Unsupported Spine binary version: {version!r}.")
+            converter = discover_native_converter()
+            if converter is None:
+                raise AnimationEditingError("Bundled native Spine converter is unavailable.")
+            with tempfile.TemporaryDirectory(prefix="lpk-animation-skel-") as temporary:
+                converted = Path(temporary) / "skeleton.json"
+                _, _, diagnostic, code = _run_native_converter(converter, skeleton, converted, version, False)
+                if code != 0:
+                    raise AnimationEditingError(f"Spine binary-to-JSON conversion failed: {diagnostic}")
+                document = _read_json(converted)
+                if document.get("skeleton", {}).get("spine") != version:
+                    raise AnimationEditingError("Native conversion unexpectedly changed the Spine version.")
         warnings.append(f"Binary skeleton converted to same-version JSON ({version}); original binary preserved.")
     metadata = document.get("skeleton")
     version = metadata.get("spine") if isinstance(metadata, dict) else None
-    if not re.fullmatch(r"(?:3\.8|4\.0)\.\d+", version or ""):
-        raise AnimationEditingError(f"Unsupported Spine version: {version!r}; only 3.8 and 4.0 are editable.")
+    # The desktop editor can edit 4.x per-value curves. Other callers opt in explicitly.
+    json_versions = r"(?:3\.8|4\.[0123])\.\d+(?:-beta)?" if modern_spine else r"(?:3\.8|4\.0)\.\d+"
+    if not re.fullmatch(json_versions, version or ""):
+        raise AnimationEditingError(f"Unsupported Spine version: {version!r}.")
     bones = document.get("bones")
     if not isinstance(bones, list) or not bones:
         raise AnimationEditingError("Spine skeleton has no bones.")
@@ -809,11 +866,13 @@ def create_animation_project(model_path: str | os.PathLike[str], *,
                                      wrapper=wrapper, warnings=warnings)
     _add_reference(project, source.relative_to(root).as_posix())
     _add_reference(project, skeleton.relative_to(root).as_posix())
-    _spine_assets(project)
+    _spine_assets(project, loose=loose)
     for name, animation in document.get("animations", {}).items():
         if not isinstance(animation, dict):
             raise AnimationEditingError(f"Invalid Spine animation: {name}")
-        project.settings[name] = {"duration": _duration(animation), "loop": False, "fps": 30}
+        rate = metadata.get("fps")
+        project.settings[name] = {"duration": _duration(animation), "loop": False,
+                                  "fps": rate if type(rate) in (int, float) and 0 < rate <= 1000 else 30}
     return project
 
 

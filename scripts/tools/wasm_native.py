@@ -4,8 +4,8 @@
     pixi run native-wasm --force    # compile again
     pixi run native-wasm --live2d   # flet-anim's Live2D bridge as well
 
-The bridge holds the open Cubism Framework, for which you accepted Live2D's
-agreements with ``pixi run native-live2d``; Cubism Core is not in it.
+The optional bridge holds the open Cubism Framework. This experimental
+Web build asks for explicit agreement separately and never includes Cubism Core.
 
 They become Pyodide "side modules": WebAssembly libraries ctypes opens like any
 other.  The source is the same as for the desktop (flet-anim's bridge with
@@ -34,10 +34,12 @@ from flet_anim.spine import build as spine_build
 from flet_anim.spine.runtime import ABI, PINS, runtime_home
 
 ROOT = Path(__file__).resolve().parents[2]
-WASM = ROOT / ".native" / "wasm"
+# The optional bridge commands can change even if the ABI number stays at 2.
+# A site must never pick up the .so or .o files of the previous Python package.
+WASM = ROOT / ".native" / "wasm" / flet_anim.__version__
 SPINE = "flet_spine.so"  # the name flet-anim looks for everywhere but on Windows and macOS
 CONVERTER = WASM / "converter" / "lpk_spine_converter.so"
-OBJECTS = ROOT / "build" / "wasm"  # kept, so a failed link does not cost the compilation
+OBJECTS = ROOT / "build" / "wasm" / flet_anim.__version__
 EMSCRIPTEN, BINARYEN = (ROOT / ".pixi" / "envs" / name for name in ("wasm", "binaryen"))
 CONVERTER_SOURCE = ROOT / "third_party" / "spine_converter"
 # Exceptions the way Pyodide's ABI 2025_0 has them; everything a side module holds must be relocatable.
@@ -173,6 +175,8 @@ def main() -> int:
     args = parser.parse_args()
     todo = [*PINS, "converter"] if args.force else missing()
     if args.live2d and (args.force or not live2d_library().is_file()):
+        if not live2d_license.accepted() and not (sys.stdin.isatty() and live2d_license.ask()):
+            raise SystemExit("The optional Web bridge requires explicit consent. Run native-wasm --live2d in a terminal.")
         todo.append("live2d")
     if not todo:
         print("Everything is already built")

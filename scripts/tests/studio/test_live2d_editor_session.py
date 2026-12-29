@@ -237,6 +237,119 @@ class Live2DEditorSessionTests(unittest.TestCase):
         self.assertEqual(reopened.project.motions["Curve[0]"]["Curves"][0]["Segments"], segments)
         self.assertFalse(reopened.dirty)
 
+    def test_key_boundaries_match_bezier_and_both_kinds_of_step(self):
+        self.session.create_motion("Curve", 3)
+        frames = [
+            {"time": 0.25, "value": -13, "interpolation": "bezier", "bezier": {"value": [.25, .5, .6, .8]}},
+            {"time": 1.25, "value": 17, "interpolation": "stepped"},
+            {"time": 2.0, "value": -8, "interpolation": "inverse_stepped"},
+            {"time": 2.75, "value": 12},
+        ]
+        self.session.set_keyframes("Curve", "ParamAngleY", frames)
+
+        def at(t):
+            return self.session.pose_at("Curve", t)["ParamAngleY"]
+
+        for frame, expected in zip(frames, (-13, 17, 12, 12), strict=True):
+            for delta in (-1e-14, 0, 1e-14):
+                self.assertEqual(at(frame["time"] + delta), expected)
+        self.assertEqual([at(t) for t in (0, 1.9999, 2.0001, 3)], [-13, 17, 12, 12])
+        frames[2]["interpolation"] = "linear"
+        self.session.set_keyframes("Curve", "ParamAngleY", frames)
+        self.assertEqual(at(2), -8)
+
+    def test_new_bezier_eases_into_both_keys(self):
+        self.session.create_motion("Ease", 1)
+        self.session.set_keyframes("Ease", "ParamAngleY", [
+            {"time": 0, "value": -10, "interpolation": "bezier"}, {"time": 1, "value": 10},
+        ])
+        start, end = self.session.keyframes("Ease", "ParamAngleY")
+        self.assertEqual(start["bezier"]["value"], [.25, 0, .75, 1])
+        self.assertEqual(end["value"], 10)
+        self.assertLess(self.session.pose_at("Ease", .25)["ParamAngleY"], -5)
+
+    def test_freeing_bezier_handles_preserves_the_effective_timing_of_other_curves(self):
+        self.session.create_motion("Bend", 1)
+        motion = self.session.project.motions["Bend"]
+        motion["Curves"].extend([
+            {"Target": "Parameter", "Id": "ParamAngleY", "Segments": [0, 2, 1, .001, 2, .021, 12, 1, 12]},
+            {"Target": "PartOpacity", "Id": "PartFace", "Segments": [0, 0, 1, .01, .1, .95, .9, 1, 1]},
+        ])
+        self.assertTrue(motion["Meta"]["AreBeziersRestricted"])
+        self.assertEqual(self.session.pose_at("Bend", .5)["ParamAngleY"], 7)
+        frames = self.session.keyframes("Bend", "ParamAngleY")
+        self.assertEqual(frames[0]["bezier"]["value"], [1 / 3, 0, 2 / 3, 1])
+        self.session.set_keyframes("Bend", "ParamAngleY", frames)
+        self.assertTrue(motion["Meta"]["AreBeziersRestricted"])
+        self.assertEqual(motion["Curves"][1]["Segments"][3:6:2], [.01, .95])
+        frames[0]["bezier"]["value"] = [.001, 0, .021, 1]
+        self.session.set_keyframes("Bend", "ParamAngleY", frames)
+        self.assertFalse(motion["Meta"]["AreBeziersRestricted"])
+        self.assertAlmostEqual(self.session.pose_at("Bend", .5)["ParamAngleY"], 10.85468063)
+        other = motion["Curves"][1]["Segments"]
+        self.assertAlmostEqual(other[3], 1 / 3)
+        self.assertAlmostEqual(other[5], 2 / 3)
+        self.assertEqual(other[4:7:2], [.1, .9])
+        self.session.undo()
+        self.assertTrue(self.session.project.motions["Bend"]["Meta"]["AreBeziersRestricted"])
+        self.assertEqual(self.session.pose_at("Bend", .5)["ParamAngleY"], 7)
+
+    def test_one_key_survives_repeated_save_and_reopen_as_a_playable_hold(self):
+        self.session.create_motion("Hold", 2)
+        session, name = self.session, "Hold"
+        for index, time in enumerate((.75, 2, 0, 1, 1.9)):
+            key = {"time": time, "value": -12 + index}
+            session.set_keyframes(name, "ParamAngleY", [key])
+            result = session.save_copy(self.root / f"revision-{index}")
+            motion = json.loads(Path(result["animation_paths"][0]).read_text())
+            self.assertEqual(motion["Curves"][0]["Segments"], [0, key["value"], 0, 2, key["value"]])
+            self.assertEqual(motion["Meta"]["TotalSegmentCount"], 1)
+            self.assertEqual(motion["Meta"]["TotalPointCount"], 2)
+            self.assertEqual(len(session.keyframes(name, "ParamAngleY")), 1)
+            session, name = Live2DEditorSession(result["model_path"]), "Hold[0]"
+            self.addCleanup(session.close)
+            self.assertEqual(session.keyframes(name, "ParamAngleY"), [dict(key, interpolation="linear")])
+            self.assertFalse(session.dirty)
+        resaved = session.save_copy(self.root / "unedited")
+        opened = Live2DEditorSession(resaved["model_path"])
+        self.addCleanup(opened.close)
+        self.assertEqual(opened.keyframes(name, "ParamAngleY"), session.keyframes(name, "ParamAngleY"))
+        self.assertEqual(opened.pose_at(name, 0), opened.pose_at(name, 2))
+
+    def test_edited_runtime_file_wins_over_stale_single_key_metadata(self):
+        self.session.create_motion("Hold", 2)
+        self.session.set_keyframes("Hold", "ParamAngleY", [{"time": .6, "value": 11}])
+        result = self.session.save_copy(self.root / "hold")
+        path = Path(result["animation_paths"][0])
+        data = json.loads(path.read_text())
+        data["Curves"][0]["Segments"][-1] = -9
+        path.write_text(json.dumps(data))
+        reopened = Live2DEditorSession(result["model_path"])
+        self.addCleanup(reopened.close)
+        self.assertEqual([f["value"] for f in reopened.keyframes("Hold[0]", "ParamAngleY")], [11, -9])
+
+    def test_untouched_legacy_hold_is_playable_in_export_without_changing_the_source(self):
+        model = make_model(self.root / "legacy")
+        motion = {"Version": 3, "Meta": {"Duration": 3, "Loop": True, "Fps": 30},
+                  "Curves": [{"Target": "Parameter", "Id": "ParamAngleY", "Segments": [.72, 8]}]}
+        path = model.parent / "hold.motion3.json"
+        path.write_text(json.dumps(motion))
+        document = json.loads(model.read_text())
+        document["FileReferences"]["Motions"] = {"Idle": [{"File": path.name}]}
+        model.write_text(json.dumps(document))
+        editor = Live2DEditorSession(model)
+        self.addCleanup(editor.close)
+        self.assertFalse(editor.dirty)
+        self.assertEqual(editor.keyframes("Idle[0]", "ParamAngleY")[0]["time"], .72)
+        result = editor.save_copy(self.root / "playable")
+        self.assertEqual(json.loads(path.read_text()), motion)
+        saved = json.loads((Path(result["output_dir"]) / path.name).read_text())
+        self.assertEqual(saved["Curves"][0]["Segments"], [0, 8, 0, 3, 8])
+        self.assertEqual(saved["Meta"]["TotalSegmentCount"], 1)
+        opened = Live2DEditorSession(result["model_path"])
+        self.addCleanup(opened.close)
+        self.assertEqual(opened.keyframes("Idle[0]", "ParamAngleY"), editor.keyframes("Idle[0]", "ParamAngleY"))
+
     def test_empty_track_and_history_do_not_touch_source(self):
         before = self.hashes()
         self.session.create_motion("Move", 2)

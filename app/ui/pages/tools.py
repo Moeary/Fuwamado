@@ -1,4 +1,4 @@
-"""One tool on a page of its own, opened from the library's import menu, the stage or the editor."""
+"""A task opened from Tools, the library or the stage."""
 from __future__ import annotations
 
 import flet as ft
@@ -19,7 +19,6 @@ TOOLS = {CONVERT: ConvertTool, MOD: ModTool, PSD: PsdTool}
 def ToolsPage():
     shell = use_shell()
     state, _ = ft.use_state(shell.tools.state)
-    ft.use_effect(shell.tools.mod.refresh, [])
     title = {CONVERT: tr("Convert Spine", "Spine 版本转换", "Spine 変換"), MOD: tr("Click-to-change packages", "ViewerEX 换装工程", "ViewerEX 着せ替え"),
              PSD: tr("PSD to textures", "PSD 回写", "PSD 書き戻し")}[state.tool]
     return page_frame(shell, title, ft.Container(

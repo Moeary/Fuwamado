@@ -1,20 +1,28 @@
 """Models on the desktop, with the window replaced: what is asked of it, and what is left when it goes."""
+import asyncio
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from isolation import isolate
 
 isolate()
 
-from pages import PageCase
+import flet_anim as anim
+from flet_anim import PetSettings
+from pages import PageCase, walk
 from PIL import Image
 
 from app.bootstrap import temp_dir
+from app.core.runtimes import demo_model
 from app.i18n import tr
+from app.ui import routes
 from app.ui.components.desktop_dialog import show_desktop
-from app.ui.services import own_client
+from app.ui.services import own_client, wallpaper
+from app.ui.stores.desktop import MEASURE_ZOOM, DesktopStore, _figure, _framing
 from app.ui.stores.viewer import READY
 
 
@@ -35,6 +43,9 @@ class Player:
         size = (self.options["width"], self.options["height"]) if self.options else (800, 600)
         image = Image.new("RGBA", size)
         box = (size[0] // 2 - 50, 280, size[0] // 2 + 50, 480) if self.options else (350, 100, 450, 500)
+        if self.views and self.views[-1]:
+            zoom = self.views[-1][0]
+            box = tuple(round((v - n / 2) * zoom + n / 2) for v, n in zip(box, size * 2, strict=True))
         image.paste((255, 0, 0, 255), box)
         return image
 
@@ -43,14 +54,23 @@ class Player:
 
 
 class Window:
-    def __init__(self, player, on_close, **settings):
-        self.player, self.on_close, self.settings, self.last_error = player, on_close, settings, None
+    def __init__(self, player, on_close, page, **settings):
+        self.player, self.on_close, self.last_error = player, on_close, None
+        self.closed = False
+        self.settings = PetSettings(x=800, y=450, **settings)
+        self._surface = SimpleNamespace(workarea=(0, 0, 1200, 950))
+        self.size = (player.options["width"], player.options["height"])
+        self._clicks = False
 
     async def configure(self, **changes):
-        self.settings.update(changes)
+        if self.settings.mode == "wallpaper" and changes.get("mode", "wallpaper") != "wallpaper":
+            changes.setdefault("click_through", self._clicks)
+        elif self.settings.mode != "wallpaper":
+            self._clicks = self.settings.click_through
+        self.settings = replace(self.settings, **changes)
 
     async def recover(self):
-        self.settings.update(click_through=False)
+        self.settings = PetSettings()
 
     def pause(self):
         self.player.paused = True
@@ -59,11 +79,41 @@ class Window:
         self.player.paused = False
 
     async def close(self):
+        self.closed = True
         self.on_close(self)
 
 
 async def summon(player, **settings):
     return Window(player, **settings)
+
+
+class FramingTest(unittest.IsolatedAsyncioTestCase):
+    def test_motion_stays_inside_the_frame(self):
+        # Lumi's first idle pose and the union of a whole idle/wave cycle at the measurement scale.
+        width, height = 665, 480
+        zoom, x, y = _framing((width, height), (175, 116, 489, 391))
+        for px, py in ((158, 86), (503, 394)):
+            self.assertLess(abs((2 * px / width - 1) * zoom / MEASURE_ZOOM + x), 0.99)
+            self.assertLess(abs((1 - 2 * py / height) * zoom / MEASURE_ZOOM + y), 0.99)
+
+    def test_empty_and_one_pixel_poses_are_valid_views(self):
+        self.assertEqual(_framing((800, 600), None), (1, 0, 0))
+        self.assertLessEqual(_framing((800, 600), (10, 20, 11, 21))[0], 100)
+
+    async def test_lumi_motion_clears_the_window_edges(self):
+        model = demo_model()
+        if model is None or not anim.available("spine", family="4.2"):
+            self.skipTest("The packaged Lumi and Spine 4.2 are needed")
+        for name, duration in (("idle", 3.2), ("wave", 1.6)):
+            actor = anim.Spine(model, animation=name, width=332, height=240, pixel_ratio=1)
+            with self.subTest(name=name):
+                async with actor.session() as session:
+                    first = (await session.frame(0, ("view", MEASURE_ZOOM, 0, 0))).image()
+                    view = _framing(first.size, _figure(first))
+                    for i in range(16):
+                        image = (await session.frame(0, ("view", *view), ("seek", i * duration / 16))).image()
+                        left, top, right, bottom = _figure(image)
+                        self.assertGreater(min(left, top, image.width - right, image.height - bottom), 0)
 
 
 class DesktopTest(PageCase):
@@ -83,8 +133,10 @@ class DesktopTest(PageCase):
         await store.put()
         first, second = (p.number for p in store.state.pets)
         window = store._windows[first]
-        self.assertEqual(window.settings["opacity"], 1.0)  # seen once it fits
+        self.assertEqual(window.settings.opacity, 1.0)  # seen once it fits
+        self.assertLess(self.store._windows[second].settings.x, window.settings.x)
         self.assertLess(window.player.options["width"], window.player.options["height"])  # as narrow as the figure
+        self.assertEqual(window.player.views[0], (MEASURE_ZOOM,))
         zoom, x, y = window.player.views[-1]
         self.assertGreater(zoom, 1)
         self.assertAlmostEqual(x, 0, places=2)
@@ -101,6 +153,31 @@ class DesktopTest(PageCase):
         self.assertEqual([p.number for p in store.state.pets], [second])
         await store.dismiss()
         self.assertEqual((store.state.pets, store._windows), ((), {}))
+
+    async def test_desktop_page_keeps_selection_and_releases_portraits(self):
+        store = self.store
+        first = await store.put("wallpaper")
+        second = await store.put("desktop")
+        self.assertEqual(set(store.portraits), {first, second})
+        self.shell.enter(routes.DESKTOP)
+
+        async def find(key):
+            await self.texts()
+            return next(c for c in walk(self.page.views[0]) if getattr(c, "key", None) == key)
+
+        self.assertEqual(store.state.selected, second)
+        (await find(f"pet-{first}")).on_click(None)
+        self.assertEqual(store.state.selected, first)
+        (await find(f"pet-play-{first}")).on_click(None)
+        self.assertTrue(store.state.pets[0].paused)
+        self.assertFalse(store.state.pets[1].paused)
+        await store.dismiss(first)
+        self.assertEqual(store.state.selected, second)
+        self.assertEqual(set(store.portraits), {second})
+        self.assertEqual((await find(f"pet-layer-{second}")).selected, ["desktop"])
+        await store.dismiss()
+        self.assertEqual((store.state.selected, store.portraits), (0, {}))
+        await find("desktop-add")
 
     async def dialog_texts(self):
         import flet as ft
@@ -133,12 +210,194 @@ class DesktopTest(PageCase):
             await self.store.put()
         self.assertEqual((self.store.state.pets, self.store.state.opening), ((), False))
 
+    async def test_wallpaper_layer_move_switch_and_recover(self):
+        store = self.store
+        await store.put("wallpaper")
+        window = store._windows[1]
+        self.assertTrue(store.state.pets[0].click_through)
+        self.assertFalse(window.settings.pinned)
+        await store.move(1, -32, 0)
+        self.assertEqual(window.settings.x, 768)
+        await store.configure(1, click_through=False, scale=0.6, visible=False)
+        self.assertTrue(store.state.pets[0].click_through)
+        self.assertEqual(store.state.pets[0].scale, 0.6)
+        await store.configure(1, mode="desktop")
+        self.assertFalse(store.state.pets[0].click_through)
+        self.assertFalse(window.settings.pinned)
+        await store.configure(1, mode="wallpaper")
+        await store.recover(1)
+        self.assertIs(store._windows[1], window)
+        self.assertTrue(window.settings.pinned and store.state.pets[0].visible)
+        self.assertEqual((store.state.pets[0].mode, store.state.pets[0].scale), ("floating", 1))
+        await store.shutdown()
+        await store.put()
+        self.assertFalse(store.state.pets)
+
+    async def test_failed_layer_change_keeps_original_window(self):
+        await self.store.put("desktop")
+        original = self.store.state.pets
+        with patch.object(self.store._windows[1], "configure", side_effect=RuntimeError("no wallpaper")), patch.object(self.shell, "failed") as failed:
+            await self.store.configure(1, mode="wallpaper")
+        self.assertEqual(self.store.state.pets, original)
+        failed.assert_called_once()
+        await self.store.dismiss()
+
+    async def test_failed_fitting_closes_unregistered_window(self):
+        opened = []
+
+        async def track(player, **options):
+            opened.append(await summon(player, **options))
+            return opened[0]
+
+        with (patch("flet_anim.pet.summon", track), patch.object(DesktopStore, "_fit", side_effect=RuntimeError("no picture")),
+              self.assertLogs("app.ui.stores.desktop", "WARNING")):
+            await self.store.put("wallpaper")
+        self.assertTrue(opened[0].closed)
+        self.assertFalse(self.store._windows or self.store.state.opening)
+
+    async def test_remote_and_stale_players_cannot_create_windows(self):
+        with patch("app.edition.remote", return_value=True):
+            self.assertFalse(self.store.offered())
+            await self.store.put("wallpaper")
+        first = self.shell.viewer.player
+        picture = await first.capture()
+        with patch.object(first, "capture", AsyncMock(return_value=picture)):
+            async def switch():
+                self.shell.viewer.player = Player()
+                return picture
+            first.capture.side_effect = switch
+            await self.store.put()
+        self.assertFalse(self.store.state.pets or self.store._windows)
+
+    async def test_exit_while_waiting_to_switch_layouts(self):
+        await self.store.put()
+        modal = asyncio.Event()
+
+        async def pending(*args, **kwargs):
+            modal.set()
+            await asyncio.Future()
+
+        self.store.state.layouts = (("other", 1),)
+        db = SimpleNamespace(desktop=lambda name: (("path", {}),))
+        with patch.object(self.shell.library, "library", db), \
+                patch("app.ui.stores.desktop_layout.prepare", return_value=()), \
+                patch("app.ui.services.dialogs.confirm", pending):
+            switch = asyncio.create_task(self.store.restore_layout("other"))
+            await asyncio.wait_for(modal.wait(), 5)
+            await asyncio.wait_for(asyncio.gather(self.store.shutdown(), switch), 5)
+        self.assertFalse(self.store.state.opening or self.store._windows or self.store.state.pets)
+
+    async def test_exit_during_open(self):
+        fitting = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def fit(player):
+            fitting.set()
+            await finish.wait()
+
+        with patch.object(self.store, "_fit", fit):
+            opening = asyncio.create_task(self.store.put())
+            await asyncio.wait_for(fitting.wait(), timeout=5)
+            shutdown = asyncio.create_task(self.store.shutdown())
+            await asyncio.sleep(0)
+            finish.set()
+            await asyncio.gather(opening, shutdown)
+        self.assertFalse(self.store.state.pets or self.store._windows)
+
+
+class MacWindowTest(unittest.IsolatedAsyncioTestCase):
+    async def test_let_in_flight_frames_finish_only_around_native_resize(self):
+        with patch.object(sys, "platform", "darwin"):
+            for factory in (wallpaper._packaged_surface, wallpaper._surface):
+                window = factory("auto", (320, 400), lambda *_: None)
+                window._shown = True
+                window._options = PetSettings(x=150, y=240)
+                timeline = []
+
+                async def settling(window=window, timeline=timeline, **_):
+                    self.assertTrue(window._presentation.locked())
+                    timeline.append("settle")
+
+                async def apply(_window, settings, timeline=timeline):
+                    timeline.append("apply")
+                    return settings
+
+                with (patch.object(window, "_settle", settling),
+                      patch.object(wallpaper.FletWindow, "_apply_mac", apply)):
+                    moved = replace(window._options, x=320, opacity=.4)
+                    self.assertEqual(await window.apply(moved), moved)
+                    self.assertEqual(timeline, ["apply"])
+                    timeline.clear()
+                    enlarged = replace(moved, scale=1.25)
+                    self.assertEqual(await window.apply(enlarged), enlarged)
+                    self.assertEqual(timeline, ["settle", "apply", "settle"])
+
+
+class LinuxWindowTest(unittest.IsolatedAsyncioTestCase):
+    async def test_packaged_linux_quits_gtk_after_the_players(self):
+        page = SimpleNamespace(window=SimpleNamespace(destroy=AsyncMock()))
+        player = object()
+        with (patch.object(sys, "platform", "linux"),
+              patch.object(own_client, "is_packaged", return_value=True),
+              patch.object(anim, "close_desktop", new_callable=AsyncMock) as finish,
+              patch.object(own_client, "_quit_gtk") as quit_gtk):
+            def quit_after_cleanup():
+                finish.assert_awaited_once_with(page, player, destroy=False)
+                return True
+
+            quit_gtk.side_effect = quit_after_cleanup
+            await own_client.close(page, player)
+            quit_gtk.assert_called_once()
+            page.window.destroy.assert_not_awaited()
+
+    async def test_linux_without_a_native_quit_still_closes_the_window(self):
+        page = SimpleNamespace(window=SimpleNamespace(destroy=AsyncMock()))
+        with (patch.object(sys, "platform", "linux"),
+              patch.object(own_client, "is_packaged", return_value=True),
+              patch.object(anim, "close_desktop", side_effect=RuntimeError("cleanup failed")),
+              patch.object(own_client, "_quit_gtk", return_value=False)):
+            with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
+                await own_client.close(page, None)
+            page.window.destroy.assert_awaited_once()
+
+    async def test_external_client_and_other_systems_keep_flet_close(self):
+        for system, packaged in (("linux", False), ("darwin", True), ("win32", True)):
+            page = object()
+            with (self.subTest(system=system), patch.object(sys, "platform", system),
+                  patch.object(own_client, "is_packaged", return_value=packaged),
+                  patch.object(anim, "close_desktop", new_callable=AsyncMock) as finish,
+                  patch.object(own_client, "_quit_gtk") as quit_gtk):
+                await own_client.close(page, None)
+                finish.assert_awaited_once_with(page, None)
+                quit_gtk.assert_not_called()
+
+    async def test_linux_maps_the_first_frame_without_the_shadow_plugin(self):
+        with patch.object(sys, "platform", "linux"):
+            for factory in (wallpaper._surface, wallpaper._packaged_surface):
+                with self.subTest(factory=factory):
+                    page = SimpleNamespace(window=SimpleNamespace(shadow=False, visible=False, opacity=0))
+                    window = factory("auto", (320, 400), lambda *_: None)
+                    window._set(page, PetSettings(mode="floating", x=40, y=20))
+                    self.assertIsNone(page.window.shadow)
+                    self.assertTrue(page.window.visible and page.window.always_on_top)
+                    self.assertEqual(page.window.opacity, 0)
+                    window._shown = True
+                    window._set(page, PetSettings(mode="floating", visible=False))
+                    self.assertFalse(page.window.visible)
+                    self.assertFalse(page.window.always_on_top)
+                    window._set(page, PetSettings(mode="floating"))
+                    self.assertTrue(page.window.visible and page.window.always_on_top)
+                    window._set(page, PetSettings(mode="desktop"))
+                    self.assertFalse(page.window.always_on_top)
+            surface = wallpaper._packaged_surface("wallpaper", (320, 400), lambda *_: None)
+            self.assertIsInstance(surface, wallpaper._Wallpaper)
+
 
 class OwnClientTest(unittest.TestCase):
     def test_command(self):
         with patch.object(sys, "platform", "darwin"):
             self.assertEqual(own_client.command("tcp://x", "/tmp/pid", "/Applications/Fuwamado.app/Contents/MacOS/Fuwamado"),
-                             ["open", str(Path("/Applications/Fuwamado.app")), "-n", "-W", "--args", "tcp://x", "/tmp/pid"])
+                             ["/Applications/Fuwamado.app/Contents/MacOS/Fuwamado", "tcp://x", "/tmp/pid"])
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(own_client.command("tcp://x", "pid", "Fuwamado.exe"), ["Fuwamado.exe", "tcp://x", "pid"])
 

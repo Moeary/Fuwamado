@@ -14,7 +14,7 @@ from ...i18n import tr
 from ...paths import received_dir
 from ..icons import AppIcon
 from ..services import transfer
-from ..services.dialogs import component_content
+from ..services.dialogs import component_content, dismiss_dialog
 from ..stores.app_state import use_shell
 from ..stores.jobs import free_path
 from ..theme import palette_for, text_style
@@ -71,7 +71,7 @@ def _FolderForm(ticket: transfer.FolderTicket, on_files, on_shared):
                 ft.FilledTonalButton(tr("Use this one", "使用此文件夹", "このフォルダーを使う"), disabled=here is None, on_click=lambda _e: on_shared(here))]),
             ft.Container(height=LIST_HEIGHT, content=ft.ListView(spacing=Space.XXS, controls=rows))]
     parts.append(ft.Row(alignment=ft.MainAxisAlignment.END, controls=[
-        ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: shell.page.pop_dialog())]))
+        ft.TextButton(tr("Cancel", "取消", "キャンセル"), on_click=lambda _e: shell.dismiss_dialog())]))
     return ft.Column(tight=True, width=Size.DIALOG_MAX_WIDTH, spacing=Space.MD, controls=parts)
 
 
@@ -95,13 +95,20 @@ def settle(folder: Path, keep: bool) -> Path:
 async def ask_folder(title: str, *, keep: bool) -> Path | None:
     page = ft.context.page
     folder = transfer.incoming()
+    if edition.android():
+        # WebView cannot transfer a directory from a separate browser tab.
+        # The Android document picker accepts a ZIP or multiple loose files.
+        if await transfer.receive(title, None, True, folder):
+            return await asyncio.to_thread(settle, folder, keep)
+        shutil.rmtree(folder, ignore_errors=True)
+        return None
     ticket = transfer.FolderTicket(folder)
     answer: asyncio.Future = asyncio.get_running_loop().create_future()
 
     def give(value) -> None:
         if not answer.done():
             answer.set_result(value)
-            page.pop_dialog()
+            dismiss_dialog(page)
 
     ticket.arrived.add_done_callback(lambda f: f.cancelled() or give("sent" if f.result() else None))
     page.show_dialog(ft.AlertDialog(

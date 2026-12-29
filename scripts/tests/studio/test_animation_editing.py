@@ -112,7 +112,8 @@ class AnimationEditingTests(unittest.TestCase):
         result = project.save_copy(self.root / "copy")
         self.assertEqual(json.loads((Path(result["output_dir"]) / "idle.motion3.json").read_text(encoding="utf-8")), original)
         edited = json.loads(Path(result["animation_paths"][0]).read_text(encoding="utf-8"))
-        self.assertEqual(edited["Curves"][1], original["Curves"][1])
+        self.assertEqual([c["Target"] for c in edited["Curves"]], ["Model", "Parameter"])
+        self.assertEqual(edited["Curves"][0], original["Curves"][1])
         self.assertEqual(edited["UserData"], original["UserData"])
 
     def test_native_inventory_is_authoritative(self):

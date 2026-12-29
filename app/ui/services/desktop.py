@@ -6,6 +6,37 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ...presentation.desktop_map import Box
+
+
+def workarea(window) -> Box | None:
+    """Monitor work area as reported by the native wallpaper or Windows backend."""
+    if area := getattr(getattr(window, "_surface", None), "workarea", None):
+        return Box.edges(*area)
+    return None
+
+
+def displays() -> tuple[Box, ...]:
+    """Read only work areas, in the coordinates used by the native player."""
+    if sys.platform == "win32":
+        try:
+            import win32api
+        except ImportError:
+            return ()  # portable environments can still report the active pet's own work area
+        try:
+            return tuple(Box.edges(*win32api.GetMonitorInfo(monitor)["Work"])
+                         for monitor, _, _ in win32api.EnumDisplayMonitors())
+        except (win32api.error, OSError, ValueError, KeyError):
+            return ()  # a monitor may have disconnected during enumeration
+    if sys.platform == "darwin":
+        try:
+            from flet_anim.pet._macos import _api
+
+            return tuple(Box.edges(*area) for area in _api().screens())
+        except (ImportError, AttributeError, RuntimeError, OSError):
+            pass
+    return ()
+
 
 def reveal(path: Path) -> None:
     """Open a folder, or the folder of a file with the file selected where the system can."""

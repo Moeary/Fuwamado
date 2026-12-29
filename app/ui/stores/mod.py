@@ -79,16 +79,31 @@ class ModStore(Jobs):
 
     # ── projects ─────────────────────────────────────────────────────────────
 
+    def _recent(self):
+        library = getattr(self.shell, "library", None)
+        db = library.library if library else None
+        values = db.collection("mod_recent") if db else None
+        if values is None:
+            values = app_config.get("mod_recent")
+        return [path for path in values if isinstance(path, str)] if isinstance(values, list) else []
+
+    def _remember(self, paths):
+        library = getattr(self.shell, "library", None)
+        if library and library.library:
+            library.library.put_collection("mod_recent", paths)
+        elif library is None or not library.state.loaded:
+            app_config.set("mod_recent", paths)
+
     def refresh(self) -> None:
-        self.state.known = find_projects(app_config.get("mod_recent"))
+        self.state.known = find_projects(self._recent())
 
     def _set(self, project: mod.Live2DViewerModProject | None) -> None:
         self.project = project
-        recent = [p for p in app_config.get("mod_recent") if Path(p).is_file()]
+        recent = [p for p in self._recent() if Path(p).is_file()]
         if project is not None:
             file = str(project.project_file)
             recent = [file, *(p for p in recent if p != file)][:RECENT]
-        app_config.set("mod_recent", recent)
+        self._remember(recent)
         self.refresh()
         self.state.view += 1
 
@@ -105,7 +120,7 @@ class ModStore(Jobs):
     def rename(self, name: str) -> None:
         old = str(self.project.project_file)
         self._set(mod.rename_project(self.project, name))
-        app_config.set("mod_recent", [p for p in app_config.get("mod_recent") if p != old])
+        self._remember([p for p in self._recent() if p != old])
 
     async def delete(self) -> None:
         project = self.project

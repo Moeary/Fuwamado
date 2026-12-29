@@ -17,6 +17,7 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from flet_anim.spine.build import fetch
 from flet_anim.spine.runtime import PINS, runtime_home
 
 MODELS = Path(__file__).resolve().parents[2] / ".models"
@@ -27,11 +28,9 @@ ATTEMPTS = 3
 
 
 def spine() -> None:
-    for family, (commit, *_rest) in PINS.items():
-        archive = runtime_home() / "cache" / f"{commit}.zip"
-        if not archive.is_file():
-            print(f"Spine {family}: no source archive, run `pixi run native {family} --force`")
-            continue
+    for family in PINS:
+        # Installed desktop wheels need no native build, so the source cache may be empty.
+        archive = fetch(family, runtime_home() / "cache", False)
         with zipfile.ZipFile(archive) as source:
             for name in source.namelist():
                 parts = PurePosixPath(name).parts

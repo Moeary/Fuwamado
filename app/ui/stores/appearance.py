@@ -99,7 +99,7 @@ class Appearance:
 
     def triggers(self) -> list[dict]:
         """The hit areas and ArtMeshes a click may change the skin with: those without a motion."""
-        return [a for a in read_artmesh_areas(self.session.model_path) if not a["motion"]]
+        return [a for a in read_artmesh_areas(self.doc.runtime_model) if not a["motion"]]
 
     async def export_package(self, skins: tuple[str, ...], trigger: str | None, target: Path) -> Path:
         """A ViewerEX package that goes through ``skins`` with every click on ``trigger``."""

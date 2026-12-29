@@ -25,3 +25,21 @@ def remote() -> bool:
 
 def in_browser() -> bool:
     return current() == BROWSER
+
+
+def android() -> bool:
+    """The offline Android app serves its own assets at a reserved WebView origin."""
+    if sys.platform != "emscripten":
+        return False
+    import js
+
+    return str(js.location.origin) == "https://appassets.androidplatform.net"
+
+
+def android_wallpaper() -> bool:
+    """Only the build with FletAnim's native preview can open the system picker."""
+    if not android():
+        return False
+    import js
+
+    return getattr(js, "FUWAMADO_WALLPAPER", False) is True

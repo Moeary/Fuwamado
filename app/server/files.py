@@ -11,13 +11,24 @@ from anyio import open_file
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from ..paths import ROOT, temp_dir
+from ..paths import ROOT, is_packaged, temp_dir
 from ..ui.services import transfer
 
 DOWNLOAD_VALID = 3600  # seconds
-FONTS = ROOT / ".native" / "webfonts"
+FONTS = ROOT / ("native" if is_packaged() else ".native") / "webfonts"
 ICONS = Path(__file__).with_name("web")  # instead of those of Flet's client
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def client_assets(target: Path) -> None:
+    """Only the standalone site is installable. A phone session has a temporary URL."""
+    from flet_web import get_package_web_dir
+
+    source = Path(get_package_web_dir())
+    index = (source / "index.html").read_text(encoding="utf-8")
+    # WebKit can request the manifest without credentials, even with use-credentials.
+    index = index.replace('<link rel="manifest" href="manifest.json">', '<meta name="theme-color" content="#2B66AB">')
+    (target / "index.html").write_text(index, encoding="utf-8")
 
 
 @dataclass

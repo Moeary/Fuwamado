@@ -166,9 +166,6 @@ class _Shared(gl.Context):
     def keep(self, item) -> int:
         return _shim.keep(item)
 
-    def close(self) -> None:
-        self.free_target()
-
 
 def open_context(width: int, height: int) -> tuple[_Shared, _native.Cubism]:
     """A picture to draw in and the started Framework."""

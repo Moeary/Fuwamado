@@ -33,9 +33,14 @@ def received_dir() -> Path:
     return app_data_dir() / "models"
 
 
+def windows_portable() -> bool:
+    """The standalone Python distribution uses a separate, bundled Flet client."""
+    return sys.platform == "win32" and (ROOT / "native" / "Fuwamado.portable").is_file()
+
+
 def is_packaged() -> bool:
-    """True inside an app made by ``flet build`` (its runtime sets ``FLET_PLATFORM``) and in the browser edition."""
-    return bool(os.environ.get("FLET_PLATFORM")) or sys.platform == "emscripten"
+    """Desktop packages and the browser edition have a read-only native asset tree."""
+    return bool(os.environ.get("FLET_PLATFORM")) or sys.platform == "emscripten" or windows_portable()
 
 
 def bundled_spine_home() -> Path:
@@ -43,10 +48,11 @@ def bundled_spine_home() -> Path:
     return ROOT / "native" / "spine"
 
 
-def live2d_home() -> Path:
-    """Where a packaged app looks for the Live2D runtime its user installed.
+def bundled_cubism_home() -> Path:
+    """Read-only bridge and Core in a standard desktop build."""
+    return ROOT / "native" / "cubism"
 
-    It lives in the user's data, not in the app: every user accepts Live2D's
-    agreements personally, so a build never contains it.
-    """
+
+def live2d_home() -> Path:
+    """Writable runtime location for the slim desktop build and browser-supplied Core."""
     return app_data_dir() / "live2d"

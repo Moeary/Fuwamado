@@ -1,9 +1,8 @@
 """Prepare the process before the interface starts.
 
 ``prepare_environment`` runs before ``flet_anim`` looks for its native
-runtimes.  In development they are in ``.native`` (Pixi sets
-``PIXI_PROJECT_ROOT``); a build carries the Spine runtimes itself and looks
-for Live2D in the user's data folder.
+runtimes. A source checkout uses flet-anim's platform wheel when available.
+Desktop builds carry their runtimes, except for Cubism in the slim edition.
 """
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ import platform
 import sys
 
 from .logging_setup import setup_logging
-from .paths import app_data_dir, bundled_spine_home, is_packaged, live2d_home, temp_dir
+from .paths import app_data_dir, bundled_cubism_home, bundled_spine_home, is_packaged, live2d_home, temp_dir
 from .version import __version__
 
 
@@ -31,7 +30,8 @@ def prepare_environment(environ=os.environ) -> None:
         environ["PYTHONDONTWRITEBYTECODE"] = "1"  # its child processes too
     if bundled_spine_home().is_dir():
         environ.setdefault("FLET_SPINE_HOME", str(bundled_spine_home()))
-    environ.setdefault("FLET_ANIM_LIVE2D_HOME", str(live2d_home()))
+    bundled = bundled_cubism_home()
+    environ.setdefault("FLET_ANIM_LIVE2D_HOME", str(bundled if bundled.is_dir() else live2d_home()))
 
 
 def prepare() -> None:

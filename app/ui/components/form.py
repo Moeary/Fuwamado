@@ -1,6 +1,8 @@
 """Rows and groups for pages made of options: settings, extraction, exports."""
 from __future__ import annotations
 
+import math
+
 import flet as ft
 
 from ... import edition
@@ -12,6 +14,16 @@ from ..theme import palette_for, text_style
 from ..tokens import TYPE, Radius, Space
 
 SMALL = (ft.Switch, ft.IconButton, ft.Checkbox, ft.Text, ft.ProgressRing)  # stay beside the text on a phone
+
+
+def scroll_form(shell, width: float, controls: list[ft.Control], *, height=620, spacing=Space.SM, footer=1, gutter=0) -> ft.Column:
+    """Keep the last row of actions in reach while the fields scroll."""
+    fields = controls[:-footer]
+    body = ft.Column(expand=True, scroll=ft.ScrollMode.ADAPTIVE, spacing=spacing, controls=[
+        ft.Container(content=field, padding=ft.Padding.only(top=0 if i else Space.SM, right=gutter))
+        if not i or gutter else field for i, field in enumerate(fields)])
+    return ft.Column(width=width, height=shell.state.layout.form_height(height), spacing=spacing,
+                     controls=[body, ft.Divider(height=1), *controls[-footer:]])
 
 
 def card(shell, controls: list[ft.Control], *, expand: bool = False, spacing: float = Space.MD) -> ft.Container:
@@ -95,20 +107,27 @@ def text_input(shell, label: str, value: str = "", on_commit=None, *, on_change=
         on_change=(lambda e: on_change(e.control.value or "")) if on_change else None)
 
 
+@ft.component
 def number_input(shell, label: str, value: float | None, on_commit, *, width: float = 90, digits: int = 3,
                  disabled: bool = False, tooltip: str = "") -> ft.TextField:
     """``on_commit(number)``; text that is no number puts the old value back."""
     text = "" if value is None else f"{round(value, digits):g}"
+    revision, refresh = ft.use_state(0)
 
     def commit(entered: str) -> None:
+        # A component's field is frozen. Remount it with the committed value
+        # even when validation rejected the input or rounded it back to the old one.
+        shell.typing = False
+        refresh(revision + 1)
         try:
-            on_commit(float(entered))
+            number = float(entered)
+            if not math.isfinite(number):
+                raise ValueError
+            on_commit(number)
         except ValueError:
-            field.value = text
-            field.update()
+            return
 
-    field = text_input(shell, label, text, commit, width=width, key=f"{label}:{text}", disabled=disabled, tooltip=tooltip)
-    return field
+    return text_input(shell, label, text, commit, width=width, key=f"{label}:{text}:{revision}", disabled=disabled, tooltip=tooltip)
 
 
 def reveal_look(tip: str = "") -> dict:

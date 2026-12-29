@@ -5,7 +5,7 @@ import flet as ft
 
 from ... import edition
 from ...i18n import tr
-from ..components.columns import two_columns
+from ..components.columns import add_buttons, tool_row, two_columns
 from ..components.form import badge, card, choice, job_bar, note, path_input, reveal_look
 from ..components.page_frame import message
 from ..icons import AppIcon
@@ -46,7 +46,7 @@ def _item(shell, item: Item) -> ft.Control:
                           on_click=lambda _e: run(shell.reveal, result.output_dir))]
     parts.append(ft.IconButton(icon=AppIcon.REMOVE, tooltip=tr("Remove", "移除", "外す"), disabled=bool(store.state.busy),
                                on_click=lambda _e: store.remove(item.source)))
-    return ft.Row(key=str(item.source), spacing=Space.SM, controls=parts)
+    return tool_row(shell, str(item.source), parts[:1], parts[1:])
 
 
 @ft.component
@@ -70,7 +70,8 @@ def ConvertTool():
         main = card(shell, [
             ft.Row(spacing=Space.SM, controls=[
                 ft.Text(tr(f"{len(state.items)} skeleton(s)", f"{len(state.items)} 个骨骼", f"{len(state.items)} 件"), expand=True, style=text_style(TYPE.subtitle)),
-                *add, ft.IconButton(icon=AppIcon.CLEAR, tooltip=tr("Clear", "清空", "クリア"), disabled=busy, on_click=lambda _e: store.clear())]),
+                *add_buttons(shell, add), ft.IconButton(icon=AppIcon.CLEAR, tooltip=tr("Clear", "清空", "クリア"),
+                                                        disabled=busy, on_click=lambda _e: store.clear())]),
             ft.ListView(expand=True, spacing=Space.SM, controls=[_item(shell, i) for i in state.items])], expand=True)
     spine = store.editor
     project: list[ft.Control] = [] if edition.remote() else [  # the official editor is a desktop program

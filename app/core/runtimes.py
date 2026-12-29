@@ -2,16 +2,26 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import flet_anim as anim
 from flet_anim.spine.runtime import PINS
 
 from .. import edition
+from ..paths import ROOT, is_packaged
 from .models import LIVE2D, SPINE
 
 SPINE_VERSIONS = tuple(PINS)
 LICENSE_REQUIRED = "live2d_license_required"
 LEFT_OUT = "live2d_left_out"  # a browser edition built without the Live2D bridge
+
+
+def demo_model() -> Path | None:
+    """Resolve Lumi locally, including on a first launch without network access."""
+    try:
+        return anim.sample(SPINE, root=ROOT / "native/examples" if is_packaged() else None)
+    except FileNotFoundError:
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,8 +36,10 @@ class RuntimeStatus:
 
     @property
     def live2d_offered(self) -> bool:
-        """The user can set Live2D up from the interface; on a server only its owner can."""
-        return not edition.remote() or edition.in_browser() and self.live2d_code != LEFT_OUT
+        """Only a source install can compile the bridge. The Web trial accepts a user-supplied Core."""
+        if edition.in_browser():
+            return self.live2d_code != LEFT_OUT
+        return not edition.remote() and not is_packaged()
 
 
 def status() -> RuntimeStatus:

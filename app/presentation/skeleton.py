@@ -6,22 +6,31 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..studio.spine_pose import BONE_ACTIVE, BONE_IK_TARGET, SpineBone
+from ..studio.spine_sequence import Sequence as ImageSequence
 from . import curves
 
 FK, IK, TARGET, CONSTRAINED = "fk", "ik", "target", "constrained"
 ALL = "all"
 CHANNELS = ("rotate", "translate", "scale", "shear")
-SINGLE_CHANNELS = ("translatex", "translatey", "scalex", "scaley", "shearx", "sheary")  # Spine 4.0
+SINGLE_CHANNELS = ("translatex", "translatey", "scalex", "scaley", "shearx", "sheary")  # Spine 4.x
 BONE, SLOT = "bone", "slot"
+
+
+def constraints(document: Mapping, kind: str):
+    """Spine 4.3 stores ordered constraints together instead of in type-specific lists."""
+    yield from document.get(kind, ())
+    yield from (c for c in document.get("constraints", ()) if c.get("type") == kind)
 
 
 def bone_kinds(document: Mapping) -> dict[str, str]:
     """What moves each bone: itself, an IK chain (or it is the target of one) or another constraint."""
     kinds = {b["name"]: FK for b in document["bones"]}
-    for group, kind in (("transform", CONSTRAINED), ("path", CONSTRAINED), ("ik", IK)):
-        for constraint in document.get(group, ()):
+    for group, kind in (("transform", CONSTRAINED), ("path", CONSTRAINED), ("physics", CONSTRAINED), ("ik", IK)):
+        for constraint in constraints(document, group):
             kinds.update((b, kind) for b in constraint.get("bones", ()) if b in kinds)
-    kinds.update((c["target"], TARGET) for c in document.get("ik", ()) if c.get("target") in kinds)
+            if constraint.get("bone") in kinds:
+                kinds[constraint["bone"]] = kind
+    kinds.update((c["target"], TARGET) for c in constraints(document, "ik") if c.get("target") in kinds)
     return kinds
 
 
@@ -32,7 +41,7 @@ def shown_bones(kinds: Mapping[str, str], wanted: str) -> dict[str, str]:
 
 def ik_links(document: Mapping) -> list[tuple[str, str]]:
     """(last bone of the chain, target) of the constraints that act in the setup pose."""
-    return [(c["bones"][-1], c["target"]) for c in document.get("ik", ()) if c.get("bones") and c.get("target") and c.get("mix", 1) > 0]
+    return [(c["bones"][-1], c["target"]) for c in constraints(document, "ik") if c.get("bones") and c.get("target") and c.get("mix", 1) > 0]
 
 
 def posed_bones(document: Mapping, rows: Sequence[Sequence], local: Mapping[str, Mapping[str, float]]) -> list[SpineBone]:
@@ -99,20 +108,27 @@ def slots_below(document: Mapping, bone: str) -> list[str]:
     return [s["name"] for s in document.get("slots", ()) if s["bone"] in under]
 
 
-def region_users(document: Mapping, region: str, skin: str = "") -> list[tuple[str, str]]:
-    """(slot, attachment) pairs that can draw an atlas region, in one skin and the default one."""
+def region_users(document: Mapping, region: str, skin: str | tuple[str, ...] = "") -> list[tuple[str, str]]:
+    """Only the last active skin supplying an attachment determines its atlas region."""
     raw = document.get("skins", {})
     skins = [(s.get("name"), s.get("attachments", {})) for s in raw] if isinstance(raw, list) else list(raw.items())
-    found = []
-    for name, slots in skins:
-        if skin and name not in (skin, "default"):
-            continue
+    if skin:
+        named = dict(skins)
+        layers = (skin,) if isinstance(skin, str) else skin
+        skins = [(name, named.get(name, {})) for name in ("default", *layers)]
+    active = {}
+    for i, (_, slots) in enumerate(skins):
         for slot, attachments in (slots or {}).items():
             for attachment, data in (attachments or {}).items():
                 data = data if isinstance(data, dict) else {}
-                if (data.get("path") or data.get("name") or attachment) == region:
-                    found.append((slot, attachment))
-    return found
+                match = (data.get("path") or data.get("name") or attachment) == region
+                if "sequence" in data:
+                    try:
+                        match = ImageSequence.read(data, attachment, "").contains(region)
+                    except ValueError:
+                        match = False
+                active[slot, attachment, 0 if skin else i] = match
+    return [(slot, attachment) for (slot, attachment, _), match in active.items() if match]
 
 
 def shared_curves(frames: Iterable[dict], before: Sequence[dict]) -> list[dict]:

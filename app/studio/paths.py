@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from ..paths import APP_NAME, ROOT, app_data_dir, is_packaged, temp_dir
+from ..paths import APP_NAME, ROOT, app_data_dir, is_packaged, temp_dir, windows_portable
 
 __all__ = ["is_packaged"]
 
@@ -46,16 +46,23 @@ def runtime_output_dir(output_type: str) -> Path:
 
 
 def python_command(module: str, *args: str) -> list[str]:
-    """Run ``app.studio.<module>.main(args)`` in a process of its own.
+    """Run ``app.studio.<module>.main(args)`` in a process of its own."""
+    return app_command(f"app.studio.{module}", *args)
 
-    A packaged app is its own executable. It opens a window for everything but
+
+def app_command(module: str, *args: str) -> list[str]:
+    """Launch an application helper from the project or an installed desktop package.
+
+    A Flet-built app is its own executable. It opens a window for everything but
     the command line of a multiprocessing child, so the code starts like one;
     the paths it needs are in the environment the app passes on.  Python reads
     the .pth files of site folders only, and pywin32 (for MCP) is found by one.
     """
+    if windows_portable():  # isolated python313._pth includes the app even for an external MCP client
+        return [sys.executable, "-B", "-u", "-m", module, *args]
     if not is_packaged():
-        return [sys.executable, "-u", "-m", f"app.studio.{module}", *args]
+        return [sys.executable, "-u", "-m", module, *args]
     code = ("from multiprocessing.spawn import spawn_main; import os, site, sys; "
             "[site.addsitedir(p) for p in os.environ.get('PYTHONPATH', '').split(os.pathsep) if p.endswith('site-packages')]; "
-            f"from app.studio.{module} import main; sys.exit(main(sys.argv[1:]))")
+            f"from {module} import main; sys.exit(main(sys.argv[1:]))")
     return [sys.executable, "-u", "-c", code, *args]

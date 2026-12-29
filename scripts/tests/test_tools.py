@@ -45,6 +45,8 @@ class ToolsTest(PageCase):
         self.shell.show_tool(MOD)
         self.shell.show_extract("files")
         self.shell.go_back()
+        self.assertEqual((self.shell.state.destination, self.tools.state.tool), (routes.TOOL, MOD))
+        self.shell.go_back()
         self.assertEqual(self.shell.state.destination, routes.EDITOR)
         self.shell.select(routes.SETTINGS)
         self.shell.enter(routes.VIEWER)  # the stage opens as it was left
@@ -57,12 +59,13 @@ class ToolsTest(PageCase):
         Image.new("RGB", (4, 4)).save(plain.with_suffix(".png"))
         plain.with_suffix(".png").rename(plain)
         await self.shell.open_model(exported)
-        self.assertEqual((self.shell.state.destination, self.tools.psd.state.psds), (routes.TOOLS, (exported,)))
+        self.assertEqual((self.shell.state.destination, self.tools.psd.state.psds), (routes.TOOL, (exported,)))
         await self.shell.open_model(plain)
         self.assertEqual((self.shell.state.destination, self.shell.viewer.state.kind), (routes.VIEWER, "image"))
 
     @unittest.skipUnless(MODELS.is_dir() and toolchain.spine_converter_library(), "needs the samples and the converter")
     async def test_conversion_goes_on_after_a_failure(self):
+        self.shell.show_tool(CONVERT)
         store = self.tools.convert
         broken = self.root / "broken.json"
         broken.write_text(json.dumps({"skeleton": {"spine": "4.2.1"}, "bones": 5}), encoding="utf-8")
@@ -77,10 +80,10 @@ class ToolsTest(PageCase):
         self.assertTrue(json.loads(result.skeleton_path.read_text(encoding="utf-8"))["skeleton"]["spine"].startswith("3.8"))
         self.assertIn("raptor-pro.json", await self.texts())
 
-    @unittest.skipUnless(MODELS.is_dir() and toolchain.find_cubism_core(), "needs the samples and Cubism Core")
+    @unittest.skipUnless(HARU.is_file() and toolchain.find_cubism_core(), "needs the local Haru model and Cubism Core")
     async def test_package_of_two_skins(self):
         store = self.tools.mod
-        self.tools.show(MOD)
+        self.shell.show_tool(MOD)
         await store.create("Haru")
         self.addCleanup(lambda: shutil.rmtree(store.project.project_dir, ignore_errors=True))
         await store.add([HARU])

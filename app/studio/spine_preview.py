@@ -336,7 +336,15 @@ def _match_skeleton_atlases(
                 kind = attachment.get("type", "region")
                 if kind not in {"region", "mesh", "weightedmesh", "skinnedmesh"}:
                     continue
-                image_path = attachment.get("path", name)
+                if "sequence" in attachment:
+                    from .spine_sequence import Sequence
+                    try:
+                        sequence = Sequence.read(attachment, name, "")
+                    except ValueError:
+                        continue
+                    required.update(sequence.path(i) for i in range(sequence.count))
+                    continue
+                image_path = attachment.get("path", attachment.get("name", name))
                 if isinstance(image_path, str):
                     required.add(image_path)
     if required:
@@ -356,14 +364,21 @@ def _match_skeleton_atlases(
             candidates = matching
     # Binary skeletons have no cheap attachment inventory; use conventional
     # editor export suffixes only when one unambiguous basename matches.
+    def stem(path: Path) -> str:
+        return re.sub(r"\.bytes$|\.txt$", "", path.name.casefold()).rsplit(".", 1)[0]
+
     def base(path: Path) -> str:
-        return re.sub(r"(?:[-_](?:pro|ess|pma))+$", "", path.stem.casefold())
+        return re.sub(r"(?:[-_](?:pro|ess|pma))+$", "", stem(path))
+
+    exact = [candidate for candidate in candidates if stem(candidate) == stem(skeleton)]
+    if len(exact) == 1:
+        return exact
 
     named = [candidate for candidate in candidates if base(candidate) == base(skeleton)]
     if len(named) > 1:
         # The editor exports "x.atlas" and "x-pma.atlas" for one skeleton. Before Spine 4
         # nothing in the file says that the colors are premultiplied, so take the plain one.
-        plain = [candidate for candidate in named if not re.search(r"[-_]pma$", candidate.stem.casefold())]
+        plain = [candidate for candidate in named if not re.search(r"[-_]pma$", stem(candidate))]
         if len(plain) == 1:
             return plain
     return named if len(named) == 1 else candidates

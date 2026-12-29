@@ -7,7 +7,7 @@ import flet as ft
 
 from ... import edition
 from ...i18n import tr
-from ..components.columns import two_columns
+from ..components.columns import add_buttons, tool_row, two_columns
 from ..components.form import badge, card, job_bar, note, path_input, reveal_look, text_input
 from ..components.page_frame import message
 from ..components.tool_dialogs import thumbnail
@@ -37,21 +37,23 @@ def PsdTool():
             actions=[add])], expand=True)
 
     def line(index: int, path: Path) -> ft.Control:
-        return ft.Row(key=str(path), spacing=Space.SM, controls=[
+        return tool_row(shell, str(path), [
             ft.Icon(AppIcon.LAYERS), ft.Column(expand=True, tight=True, spacing=0, controls=[
                 ft.Text(path.name, style=text_style(TYPE.body), max_lines=1, overflow=ft.TextOverflow.ELLIPSIS), note(shell, str(path.parent), lines=1)]),
+        ], [
             *([badge(shell, tr("No .lpkpsd.json", "缺少 .lpkpsd.json", ".lpkpsd.json なし"), "error")] if path in missing else []),
             ft.IconButton(icon=AppIcon.UP, tooltip=tr("Earlier", "上移", "上へ"), disabled=busy or not index, on_click=lambda _e: store.shift(index, -1)),
             ft.IconButton(icon=AppIcon.DOWN, tooltip=tr("Later", "下移", "下へ"), disabled=busy or index == len(psds) - 1, on_click=lambda _e: store.shift(index, 1)),
             ft.IconButton(icon=AppIcon.REMOVE, tooltip=tr("Remove", "移除", "外す"), disabled=busy, on_click=lambda _e: store.remove(path))])
 
-    main: list[ft.Control] = [ft.Row(controls=[ft.Text("PSD", expand=True, style=text_style(TYPE.subtitle)), add])]
+    main: list[ft.Control] = [ft.Row(controls=[ft.Text("PSD", expand=True, style=text_style(TYPE.subtitle)), *add_buttons(shell, [add])])]
     if len(psds) > 1:
         main.append(note(shell, tr("Where PSDs overlap, the upper one wins.", "多个 PSD 重叠处以靠上的为准。", "重なる部分は上の PSD が優先されます。")))
     main += [line(i, p) for i, p in enumerate(psds)]
     if outcome := state.outcome:
-        main += [ft.Divider(height=1), ft.Row(spacing=Space.SM, controls=[
+        main += [ft.Divider(height=1), tool_row(shell, "psd-outcome", [
             ft.Text(tr("Result", "结果", "結果"), style=text_style(TYPE.subtitle)), ft.Container(expand=True, tooltip=str(outcome.path), content=note(shell, str(outcome.path), lines=1)),
+        ], [
             ft.TextButton(reveal_look()["tooltip"], icon=reveal_look()["icon"], on_click=lambda _e: run(shell.reveal, outcome.path)),
             ft.TextButton(tr("Compare", "改前 / 改后对比", "比較"), icon=AppIcon.COMPARE, disabled=busy or outcome.metadata is None or not outcome.textures,
                           on_click=lambda _e: run(tooling.compare))])]

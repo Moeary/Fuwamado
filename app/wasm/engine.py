@@ -1,4 +1,4 @@
-"""Players without processes: flet-anim 0.8.0 starts one per model, a browser cannot.
+"""Players without processes: the desktop starts one per model, a browser cannot.
 
 The renderer then runs in the same Python, between two frames of the
 interface.  ``RenderSession`` keeps its protocol (JSON in, JSON and pixels
@@ -37,7 +37,9 @@ async def _enter(self: RenderSession) -> RenderSession:
         raise RuntimeError("Create a new session for each mount")
     self._started = True
     engine = self.module.split(".")[1]
-    if engine not in ("spine", "live2d") or not (check := _check(engine)).ready:
+    if engine not in ("spine", "live2d"):
+        raise RenderError(f"Unsupported WebGL engine: {engine}")
+    if not (check := _check(engine)).ready:
         raise RenderError(check.message)
     self._renderer = self._context = None
     try:
@@ -49,10 +51,12 @@ async def _enter(self: RenderSession) -> RenderSession:
             await live2d.start_core()
             self._context, options["sdk"] = live2d.open_context(self.width, self.height)
         else:
-            self._context = gl.Context(self.width, self.height)
+            self._context = gl.SpineContext(self.width, self.height)
         self._context.use()
         self._context.begin()
         self._renderer = importlib.import_module(self.module).Renderer(self.width, self.height, **options)
+        if engine == "spine":
+            self._context.remember_bindings()
         self._connection = self  # ``frame`` only asks whether there is one
         self.info = json.loads(json.dumps(self._renderer.info, allow_nan=False))
         return self
@@ -78,6 +82,8 @@ def _query(renderer, message: dict):
         return asdict(renderer.get_pose())
     if kind == "mesh":
         return asdict(renderer.get_mesh(message["layer"]))
+    if kind == "local_pose":
+        return asdict(renderer.get_local_pose(deform=message.get("deform", False)))
     if kind == "shapes":
         return [asdict(shape) for shape in renderer.get_shapes()]
     if kind == "parameters":
@@ -144,6 +150,8 @@ def _check(kind: str, *, family: str | None = None) -> anim.BackendCheck:
     if kind == "live2d":
         if not live2d.bridge_library().is_file():
             return anim.BackendCheck(kind, "incompatible", LEFT_OUT, "This site was built without Live2D.")
+        if not live2d.ready():
+            return anim.BackendCheck(kind, "missing", "live2d_web_core_missing", "Choose your Cubism Core for Web in Settings.")
         return capabilities._live2d_check()
     if kind in capabilities.DEPENDENCIES:
         message = f"{kind} cannot be played in the browser edition."
