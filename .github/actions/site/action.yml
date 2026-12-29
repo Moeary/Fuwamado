@@ -11,6 +11,21 @@ runs:
         locked: true
         cache: true
 
+    # The static site uses WebGL. The separate Python server draws into an
+    # offscreen desktop OpenGL context, even when the client is a phone.
+    - name: Install and probe the headless renderer for the phone server
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        LIBGL_ALWAYS_SOFTWARE: "1"
+        PYOPENGL_PLATFORM: egl
+        EGL_PLATFORM: surfaceless
+      run: |
+        sudo apt-get -o Acquire::Retries=3 update -qq
+        sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+          libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libglx-mesa0 libgles2 libglu1-mesa libopengl0
+        pixi run --locked -e web python -m flet_anim doctor --probe --backend spine --strict
+
     - name: Libraries and fonts kept from an earlier run
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -34,6 +49,7 @@ runs:
       shell: bash
       env:
         LIBGL_ALWAYS_SOFTWARE: "1"
+        PYOPENGL_PLATFORM: egl
         EGL_PLATFORM: surfaceless
       run: pixi run --locked -e web python scripts/tools/web_smoke.py --server --android --shot web-smoke-server.png
 

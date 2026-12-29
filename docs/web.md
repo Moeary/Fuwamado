@@ -55,6 +55,20 @@ pixi run --locked -e web serve --host 192.168.1.8 --port 8550 --root ~/Models  #
 连接本身不加密，对外使用时请放在 HTTPS 反向代理之后，或走 SSH 隧道。反向代理须保留 `Host` 头并支持 WebSocket。
 关闭标签页后渲染进程立即结束，会话保留 10 分钟；未保存的修改会成为恢复点。
 
+### Linux 无显示器的服务端
+
+手机连接时，模型由服务器渲染。没有 X11 显示服务时，flet-anim 会通过 EGL 创建离屏 OpenGL 上下文。若出现 `PyOpenGL found no EGL library`，请在服务器上安装图形运行库。Ubuntu 24.04 可用下面的命令安装 Mesa 并检查 Spine 是否能画出一帧。
+
+```sh
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libglx-mesa0 libgles2 libglu1-mesa libopengl0
+EGL_PLATFORM=surfaceless PYOPENGL_PLATFORM=egl LIBGL_ALWAYS_SOFTWARE=1 \
+  pixi run --locked -e web python -m flet_anim doctor --probe --backend spine --strict
+```
+
+检测命令仅在本次运行时使用软件渲染，服务器可以使用已安装的兼容显卡驱动。只部署静态网站时不需要配置服务器图形驱动。
+
 ## 浏览器版
 
 发布页的 `Fuwamado-Web-….zip` 解压即是网站，供放在网站根目录使用。自行生成：
