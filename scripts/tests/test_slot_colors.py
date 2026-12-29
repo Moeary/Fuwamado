@@ -9,6 +9,7 @@ from isolation import ROOT, isolate
 isolate()
 
 import flet_anim as anim
+from render_checks import assert_render
 
 from app.presentation import slot_colors as colors
 from app.spine import EditorSpine
@@ -87,12 +88,12 @@ class SlotNativeTest(unittest.IsolatedAsyncioTestCase):
                     async with actor.session() as runtime:
                         base = await runtime.frame(0, ("seek", .2))
                         hidden = await runtime.frame(0, ("hide_slots", ["goggles"]), ("seek", .2))
-                        self.assertNotEqual(hidden.image().tobytes(), base.image().tobytes())
+                        assert_render(self, hidden.image(), base.image(), changed=True)
                         colors.key(doc, "goggles", "walk", .2, "ffffff00", mode="alpha").commit(doc)
                         doc.write_preview()
                         changed = await runtime.frame(0, ("hide_slots", []), ("document", []), ("animation", "walk", False), ("seek", .2))
                         self.assertFalse([e for e in changed.events if e[0] == "error"], changed.events)
-                        self.assertEqual(changed.image().tobytes(), hidden.image().tobytes())
+                        assert_render(self, changed.image(), hidden.image())
                 finally:
                     doc.close()
         if not tested:

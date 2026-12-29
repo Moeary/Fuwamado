@@ -104,7 +104,15 @@ def accessible(page):
     page.wait_for_selector("flt-semantics-placeholder, flt-semantics", state="attached")
     placeholder = page.locator("flt-semantics-placeholder")
     if placeholder.count():
-        placeholder.first.evaluate("element => element.click()")
+        # Flutter's mobile placeholder covers the viewport. Only a click at its
+        # center enables semantics there; element.click() supplies (0, 0).
+        placeholder.first.evaluate("""element => {
+            const box = element.getBoundingClientRect();
+            element.dispatchEvent(new MouseEvent("click", {
+                bubbles: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2
+            }));
+        }""")
+    page.wait_for_selector("flt-semantics", state="attached")
 
 
 def gallery(page, *, mobile, first, shot):

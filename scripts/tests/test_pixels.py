@@ -8,12 +8,31 @@ from isolation import isolate
 isolate()
 
 from PIL import Image
+from render_checks import assert_render
 
 from app.presentation.pixels import Lens
 from app.ui.components.pixel_inspector import Plate
 
 
 class PixelTests(unittest.TestCase):
+    def test_render_rounding_checks_local_and_global_color_and_alpha(self):
+        base = Image.new("RGBA", (64, 64), (32, 50, 80, 255))
+        rounded = base.copy()
+        rounded.putpixel((10, 10), (31, 52, 80, 254))
+        assert_render(self, base, rounded)
+        with self.assertRaises(AssertionError):
+            assert_render(self, base, rounded, changed=True)
+
+        tint = Image.new("RGBA", base.size, (33, 50, 80, 255))
+        edge = base.copy()
+        edge.putpixel((10, 10), (32, 50, 80, 245))
+        dot = base.copy()
+        dot.putpixel((10, 10), (40, 50, 80, 255))
+        for other in (tint, edge, dot):
+            with self.assertRaises(AssertionError):
+                assert_render(self, base, other)
+            assert_render(self, base, other, changed=True)
+
     def test_coordinates_at_every_zoom_and_edge(self):
         for size in ((1, 1), (4096, 1), (3, 4096), (1280, 720), (57, 39)):
             for zoom in (1, 2, 4, 8, 16, 32):

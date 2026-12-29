@@ -20,6 +20,7 @@ import flet as ft
 import flet_anim as anim
 from pages import SIZES, PageCase, place, walk
 from PIL import Image
+from render_checks import assert_render
 
 from app.core import motion_edit, motion_files
 from app.core.animation_render import ExportOptions, SourceFileError
@@ -167,12 +168,12 @@ class CameraChecks:
 
         sample = await trial.preview(goal)
         default = await trial.preview(Pose("", ()))
-        self.assertNotEqual(default.tobytes(), sample.tobytes())
+        assert_render(self, default, sample, changed=True)
         scrub = ScrubSession()
         try:
             for requested, expected in ((goal, sample), (Pose("", ()), default), (goal, sample)):
                 result = await trial.preview(requested, scrub=scrub)
-                self.assertEqual(result.tobytes(), expected.tobytes())
+                assert_render(self, result, expected)
         finally:
             await scrub.close()
         self.assertEqual(before, doc.signature())
@@ -181,7 +182,7 @@ class CameraChecks:
         self.assertEqual(.2, store.time)
         after = Trial(store)
         self.assertEqual(dict(after.base.rows)[identifier][0], values[0] / 2)
-        self.assertEqual(sample.tobytes(), (await after.preview(Pose("", ()))).tobytes())
+        assert_render(self, sample, await after.preview(Pose("", ())))
         collision = after.plan(target, 0., "linear")
         self.assertGreater(collision.conflicts, 0)
         self.assertFalse(after.apply(collision, False))
@@ -271,7 +272,7 @@ class CameraChecks:
                 pose = await doc.export_animation(None, replace(span, format="pose", start=seconds),
                                                   keep_view=True, progress=lambda _: None, cancelled=lambda: False)
                 with Image.open(folder / f"frame_{index + 1:04d}.png") as file:
-                    self.assertEqual(pose.tobytes(), file.tobytes())
+                    assert_render(self, pose, file)
         store.undo()
         self.assertFalse(store.camera.track().keys)
         self.assertEqual(store.view, original)
@@ -1679,7 +1680,7 @@ class SpineEditorTest(CameraChecks, PageCase):
                 self.assertLess(abs(flip - np.asarray(b)).mean(), 0.2)
                 async with EditorSpine(doc.src, animation=SETUP, width=233, height=311, pixel_ratio=1).session() as session:
                     reference = await session.frame(0, ("skin", "default"), ("seek", 0.0))
-                    self.assertEqual(a.tobytes(), reference.image().tobytes())
+                    assert_render(self, a, reference.image())
 
     async def test_marked_loop_reports_events_across_both_edges(self):
         actor = EditorSpine(self.doc.src, atlas=self.doc.atlas, animation="walk", width=100, height=120)

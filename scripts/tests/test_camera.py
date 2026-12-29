@@ -6,6 +6,7 @@ from isolation import ROOT, isolate
 isolate()
 
 import flet_anim as anim
+from render_checks import assert_render
 
 from app.core.animation_render import ExportOptions, checked_frame, export
 from app.core.loading import load_model
@@ -49,7 +50,7 @@ class CameraRuntimeTest(unittest.IsolatedAsyncioTestCase):
                         self.assertAlmostEqual(actual, expected)
                     off = await checked_frame(session, 0, ("camera_tracks", {}), ("seek", .25))
                     self.assertNotIn("camera_view", off.state)
-                    self.assertNotEqual(off.image().tobytes(), active.image().tobytes())
+                    assert_render(self, off.image(), active.image(), changed=True)
                     await checked_frame(session, 0, ("camera_tracks", {name: shot.data()}), ("play_window", [.1, .3], True))
                     wrapped = await checked_frame(session, .15)
                     for actual, expected in zip(wrapped.state["camera_view"], shot.at(.2), strict=True):
@@ -60,14 +61,14 @@ class CameraRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     await checked_frame(session, 0)
                     await checked_frame(session, 0, ("view", *shot.at(.25)))
                     manually = await checked_frame(session, 0, ("seek", .25))
-                    self.assertEqual(manually.image().tobytes(), active.image().tobytes())
+                    assert_render(self, manually.image(), active.image())
                 options = ExportOptions("pose", 156, 214, start=.25)
                 for enabled in (False, True):
                     data = await export(clone, None, options, keep_view=enabled)
                     if enabled:
-                        self.assertEqual(data.tobytes(), active.image().tobytes())
+                        assert_render(self, data, active.image())
                     else:
-                        self.assertNotEqual(data.tobytes(), active.image().tobytes())
+                        assert_render(self, data, active.image(), changed=True)
         if not tested:
             self.skipTest("needs a local Spine or Cubism model and matching runtime")
 

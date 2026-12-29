@@ -4,6 +4,10 @@ target-version = "py313"
 [lint]
 select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
 
+[lint.isort]
+# scripts/tools/build.py is local even before packaging creates the top-level build/ directory.
+known-first-party = ["build"]
+
 [lint.per-file-ignores]
 # The environment is prepared before app and flet_anim are imported.
 "main.py" = ["E402"]

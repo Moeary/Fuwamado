@@ -9,6 +9,7 @@ from isolation import ROOT, isolate
 isolate()
 
 import flet_anim as anim
+from render_checks import assert_render
 
 from app.presentation.spine_constraints import Binding, all_tracks
 from app.spine import EditorSpine
@@ -86,12 +87,12 @@ class ConstraintTest(unittest.IsolatedAsyncioTestCase):
                 async with actor.session() as session:
                     original = await session.frame(0, ("seek", .25))
                     changed = await session.frame(0, ("constraint", ref.name, ref.preview(family, data), ref.kind), ("seek", .25))
-                    self.assertNotEqual(changed.pixels, original.pixels)
+                    assert_render(self, changed.image(), original.image(), changed=True)
                     edit = ref.prepare(doc, "walk", [data])
                     doc.set_bone_tracks("walk", {}, additional=[edit])
                     doc.write_preview()
                     keyed = await session.frame(0, ("document", []), ("animation", "walk", False), ("seek", .25))
-                    self.assertEqual(keyed.pixels, changed.pixels)
+                    assert_render(self, keyed.image(), changed.image())
                 saved = doc.save_copy(Path(target) / "copy")
                 doc.undo()
                 self.assertEqual(ref.frames(doc, "walk"), [])
@@ -101,6 +102,6 @@ class ConstraintTest(unittest.IsolatedAsyncioTestCase):
                 actor = EditorSpine(again.write_preview()[0], animation="walk", loop=False, width=140, height=164)
                 async with actor.session() as session:
                     frame = await session.frame(0, ("seek", .25))
-                    self.assertEqual(frame.pixels, keyed.pixels)
+                    assert_render(self, frame.image(), keyed.image())
         if not tested:
             self.skipTest("needs a local Spineboy sample")

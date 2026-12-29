@@ -9,6 +9,7 @@ isolate()
 
 import flet_anim as anim
 from PIL import ImageChops, ImageStat
+from render_checks import assert_render
 
 from app.core.animation_render import checked_frame
 from app.presentation.clip_edit import extract
@@ -40,11 +41,11 @@ class SpineVersionTest(unittest.IsolatedAsyncioTestCase):
                             {"animation": "walk", "seconds": .2} if doc.keyed_inheritance else {}))
                         doc.write_preview()
                         inherited = await session.frame(0, ("document", []), ("animation", "walk", False), ("seek", .25))
-                        self.assertNotEqual(inherited.image().tobytes(), original.image().tobytes())
+                        assert_render(self, inherited.image(), original.image(), changed=True)
                         doc.key_bone_pose("walk", "head", .25, {"rotation": 80})
                         doc.write_preview()
                         edited = await session.frame(0, ("document", []), ("animation", "walk", False), ("seek", .25))
-                        self.assertNotEqual(edited.image().tobytes(), original.image().tobytes())
+                        assert_render(self, edited.image(), original.image(), changed=True)
                     saved = doc.save_copy(Path(output) / "test")
                 finally:
                     doc.close()
@@ -56,7 +57,7 @@ class SpineVersionTest(unittest.IsolatedAsyncioTestCase):
                     actor = EditorSpine(again.write_preview()[0], animation="walk", loop=False, width=180, height=220, pixel_ratio=1)
                     async with actor.session() as session:
                         reopened = await session.frame(0, ("seek", .25))
-                        self.assertEqual(edited.image().tobytes(), reopened.image().tobytes())
+                        assert_render(self, edited.image(), reopened.image())
                 finally:
                     again.close()
         if not tested:

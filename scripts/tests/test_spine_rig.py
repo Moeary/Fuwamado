@@ -10,6 +10,7 @@ isolate()
 
 import flet_anim as anim
 from PIL import ImageChops, ImageStat
+from render_checks import assert_render
 
 from app.core.spine_geometry import setup_world
 from app.core.spine_rig import Rig, constraints
@@ -132,7 +133,7 @@ class RigRuntimeTest(unittest.IsolatedAsyncioTestCase):
                         doc.write_preview()
                         seek = (("document", []), ("animation", "walk", False), ("seek", .2))
                         after = (await session.frame(0, *seek)).image()
-                        self.assertEqual(before.tobytes(), after.tobytes())
+                        assert_render(self, before, after)
                         doc.undo()
                         self.assertEqual(doc._signature(), original)
                         doc.redo()
@@ -154,7 +155,7 @@ class RigRuntimeTest(unittest.IsolatedAsyncioTestCase):
                         edit.commit(doc)
                         doc.write_preview()
                         changed = (await session.frame(0, *seek)).image()
-                        self.assertNotEqual(posed.tobytes(), changed.tobytes())
+                        assert_render(self, posed, changed, changed=True)
                     saved = doc.save_copy(Path(folder) / "copy")
                 finally:
                     doc.close()
@@ -163,7 +164,7 @@ class RigRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     actor = EditorSpine(again.write_preview()[0], animation="walk", loop=False, width=260, height=310, pixel_ratio=1)
                     async with actor.session() as session:
                         reopened = await session.frame(0, ("seek", .2))
-                        self.assertEqual(changed.tobytes(), reopened.image().tobytes())
+                        assert_render(self, changed, reopened.image())
                 finally:
                     again.close()
         if not tried:
