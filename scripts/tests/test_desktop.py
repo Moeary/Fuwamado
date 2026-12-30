@@ -22,6 +22,7 @@ from app.config import app_config
 from app.core.library import Library
 from app.core.runtimes import demo_model
 from app.i18n import tr
+from app.paths import received_dir
 from app.ui import routes
 from app.ui.components.desktop_dialog import show_desktop
 from app.ui.services import own_client, wallpaper
@@ -153,7 +154,8 @@ class DesktopTest(PageCase):
         self.addCleanup(patcher.stop)
         self.store, viewer = self.shell.desktop, self.shell.viewer
         viewer.player = Player()
-        viewer.state.name, viewer.state.kind, viewer.state.path, viewer.state.phase = "hero", "live2d", "/models/hero.model3.json", READY
+        viewer.state.name, viewer.state.kind, viewer.state.phase = "hero", "live2d", READY
+        viewer.state.path = str(received_dir().resolve() / "hero.model3.json")
 
     async def test_group_controls_compose_with_power_and_do_not_corrupt_saved_intent(self):
         store = self.store
@@ -174,7 +176,9 @@ class DesktopTest(PageCase):
         await store.hide_all()
         self.assertFalse(one.settings.visible or two.settings.visible)
         await store.save_layout("Mixed")
-        first_saved, second_saved = (row for _, row in db.desktop("Mixed"))
+        saved = db.desktop("Mixed")
+        self.assertEqual([path for path, _ in saved], [self.shell.viewer.state.path] * 2)
+        first_saved, second_saved = (row for _, row in saved)
         self.assertTrue(first_saved["window"]["visible"] and first_saved["paused"])
         self.assertFalse(second_saved["window"]["visible"] or second_saved["paused"])
         await store.hide_all()
