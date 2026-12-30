@@ -270,12 +270,13 @@ def audit(target: str, out: Path, *, slim: bool = False, cross: str | None = Non
         raise SystemExit(f"These libraries need a newer macOS than {'.'.join(map(str, minimum))}: {found[:5]}")
 
 
-def smoke(program: Path, *, slim: bool = False, live2d_model: Path | None = None, wallpaper: bool = False) -> None:
+def smoke(program: Path, *, slim: bool = False, live2d_model: Path | None = None, wallpaper: bool = False,
+          resident: bool = False) -> None:
     borrowed = None
     if library := os.environ.get("SOFTWARE_OPENGL"):  # CI's Windows machines have no OpenGL driver
         borrowed = Path(shutil.copy2(library, program.parent))
     try:
-        launch(program, slim=slim, live2d_model=live2d_model, wallpaper=wallpaper)
+        launch(program, slim=slim, live2d_model=live2d_model, wallpaper=wallpaper, resident=resident)
     finally:
         if borrowed:
             give_back(borrowed)
@@ -291,7 +292,7 @@ def give_back(library: Path) -> None:
     raise SystemExit(f"{library.name} is still in use: a process of the app did not end")
 
 
-def launch(program: Path, *, slim: bool, live2d_model: Path | None, wallpaper: bool) -> None:
+def launch(program: Path, *, slim: bool, live2d_model: Path | None, wallpaper: bool, resident: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="fuwamado-smoke-", ignore_cleanup_errors=True) as tmp:
         report_path = Path(tmp) / "report.json"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "FLET_", "PIXI_", "CONDA_", "FUWAMADO_"))}
@@ -301,6 +302,8 @@ def launch(program: Path, *, slim: bool, live2d_model: Path | None, wallpaper: b
             env["FUWAMADO_SMOKE_LIVE2D"] = str(live2d_model.resolve())
         if wallpaper:
             env["FUWAMADO_SMOKE_WALLPAPER"] = "1"
+        if resident:
+            env["FUWAMADO_SMOKE_RESIDENT"] = "1"
         process = subprocess.Popen([str(program)], env=env, cwd=tmp)
         try:
             try:
@@ -331,6 +334,7 @@ def launch(program: Path, *, slim: bool, live2d_model: Path | None, wallpaper: b
         (not report.get("model", {}).get("drawn"), "the picture is empty"),
         (not report.get("desktop", {}).get("drawn"), "the picture on the desktop is empty"),
         (wallpaper and not report.get("desktop", {}).get("frames"), "the wallpaper did not play"),
+        (resident and not report.get("desktop", {}).get("resident", {}).get("frames"), "background playback failed"),
         (not report.get("editor", {}).get("drawn"), "the editor's picture is empty"),
         (report.get("helpers", {}).get("psd_worker") is not True, "the PSD worker does not start"),
         (not report.get("helpers", {}).get("mcp_tools"), "the MCP server does not start"),
@@ -374,6 +378,7 @@ def main() -> None:
     parser.add_argument("--slim", action="store_true", help="omit Cubism and the phone service")
     parser.add_argument("--smoke-live2d", type=Path, help="also play a local Live2D model during validation only")
     parser.add_argument("--smoke-wallpaper", action="store_true", help="verify real desktop layer switches in a logged-in session")
+    parser.add_argument("--smoke-resident", action="store_true", help="verify background playback with a real system tray")
     args = parser.parse_args()
     if args.deb and (sys.platform != "linux" or not shutil.which("dpkg-deb")):
         parser.error("--deb requires Linux and dpkg-deb")
@@ -384,6 +389,8 @@ def main() -> None:
         parser.error("--smoke-live2d requires a model file and the standard build with checks enabled")
     if args.smoke_wallpaper and args.no_smoke:
         parser.error("--smoke-wallpaper requires checks enabled")
+    if args.smoke_resident and args.no_smoke:
+        parser.error("--smoke-resident requires checks enabled")
     started = time.monotonic()
     target, label = PLATFORMS[sys.platform]
     version = app_version()
@@ -392,7 +399,8 @@ def main() -> None:
     try:
         audit(target, out, slim=args.slim, cross=cross)
         if not args.no_smoke:
-            smoke(executable(target, out), slim=args.slim, live2d_model=args.smoke_live2d, wallpaper=args.smoke_wallpaper)
+            smoke(executable(target, out), slim=args.slim, live2d_model=args.smoke_live2d, wallpaper=args.smoke_wallpaper,
+                  resident=args.smoke_resident)
         if target == "macos":  # after the check, which must not have changed the bundle either
             check_seal(out / f"{NAME}.app")
         if not args.no_zip:

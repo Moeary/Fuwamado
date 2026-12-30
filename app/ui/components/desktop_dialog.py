@@ -67,11 +67,33 @@ def pet_controls(shell, pet: Pet, *, quick=False) -> ft.Control:
         controls += [ft.Divider(height=Space.MD),
                      ft.Text(tr("Playback", "播放", "再生"), style=text_style(TYPE.subtitle))]
         if pet.actions:
-            controls.append(ft.Dropdown(
+            controls.append(ft.Row(controls=[ft.Dropdown(
                 key=f"pet-motion-{number}", label=tr("Motion", "动作", "モーション"), menu_height=Size.INSPECTOR, dense=True,
+                expand=True, disabled=store.state.suspended,
                 value=str(pet.motion) if pet.motion is not None else None,
                 options=[ft.DropdownOption(key=str(i), text=label) for i, label in pet.actions],
-                on_select=lambda e: store.playback(number, motion=int(e.control.value))))
+                on_select=lambda e: store.playback(number, motion=int(e.control.value)))]))
+            modes = {"repeat": tr("Repeat motion", "单动作循环", "繰り返し"),
+                     "once": tr("Play once", "播放一次", "一度だけ再生"),
+                     "sequence": tr("Play in order", "顺序循环", "順番に再生"),
+                     "shuffle": tr("Shuffle", "随机播放", "シャッフル")}
+            controls.append(ft.Row(spacing=Space.XS, controls=[
+                ft.Dropdown(key=f"pet-mode-{number}", expand=True, dense=True, value=pet.play_mode,
+                            label=tr("Playback mode", "播放模式", "再生モード"),
+                            options=[ft.DropdownOption(key=k, text=v) for k, v in modes.items()],
+                            on_select=lambda e: store.playback(number, mode=e.control.value)),
+                ft.IconButton(icon=AppIcon.NEXT, key=f"pet-next-{number}", tooltip=tr("Next motion", "下一动作", "次の動作"),
+                              disabled=store.state.suspended, on_click=lambda _e: store.playback(number, advance=True))]))
+            if pet.play_mode in ("sequence", "shuffle"):
+                order = {i: n for n, i in enumerate(pet.playlist, 1)}
+                controls.append(ft.PopupMenuButton(
+                    key=f"pet-queue-{number}",
+                    content=ft.Row(tight=True, controls=[ft.Icon(AppIcon.PLAYLIST, size=Size.ICON),
+                        note(shell, tr("Playlist", "动作列表", "再生リスト") + " · " +
+                             (str(len(order)) if order else tr("All motions", "全部动作", "すべての動作")))]),
+                    items=[ft.PopupMenuItem(content=f"{order[i]} · {label}" if i in order else label, checked=i in order,
+                                           on_click=lambda _e, index=i: store.playback(number, toggle=index))
+                           for i, label in pet.actions]))
         controls.append(ft.Row(spacing=Space.SM, controls=[
             note(shell, tr("Speed", "速度", "速度")),
             ft.Slider(key=f"pet-speed-{number}", expand=True, min=.1, max=4., divisions=78, label="{value}×",
@@ -82,8 +104,9 @@ def pet_controls(shell, pet: Pet, *, quick=False) -> ft.Control:
                           on_click=lambda _e: run(store.configure, number, mirror=not pet.mirror))]))
     controls += [ft.Divider(height=1), ft.Row(wrap=True, spacing=Space.XS, run_spacing=0, controls=[
         ft.OutlinedButton(play, icon=StateIcon.PLAY_PAUSE.pick(not pet.paused), key=f"pet-play-{number}",
-                          on_click=lambda _e: store.toggle_play(number)),
-        button(StateIcon.VISIBLE.pick(pet.visible), show, lambda: run(store.configure, number, visible=not pet.visible)),
+                          disabled=store.state.suspended, on_click=lambda _e: store.toggle_play(number)),
+        ft.IconButton(icon=StateIcon.VISIBLE.pick(pet.visible), tooltip=show, disabled=store.state.all_hidden,
+                      on_click=lambda _: run(store.configure, number, visible=not pet.visible)),
         button(AppIcon.FIT, tr("Restore as a floating window", "恢复为可拖动的置顶浮窗", "最前面に戻す"), lambda: run(store.recover, number)),
         ft.TextButton(tr("Put away", "收回", "片付ける"), icon=AppIcon.REMOVE, key=f"pet-dismiss-{number}",
                       on_click=lambda _e: run(store.dismiss, number))])]

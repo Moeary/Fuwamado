@@ -2,11 +2,35 @@
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass
 
 from ..core.spine_mix import Overlay
 
 SPEEDS = (0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 4.0)
+PLAY_MODES = ("repeat", "once", "sequence", "shuffle")
+
+
+def next_action(actions, playlist, current, mode, direction=1, *, automatic=False):
+    """Stage and desktop walk the same queue. Static poses never signal completion."""
+    order = playlist or tuple(a.index for a in actions)
+    if automatic:
+        moving = {a.index for a in actions if a.duration}
+        order = tuple(i for i in order if i in moving)
+    if not order:
+        return None
+    if automatic and mode == "shuffle" and len(order) > 1:
+        return random.choice([i for i in order if i != current])
+    if current in order:
+        return order[(order.index(current) + direction) % len(order)]
+    return order[0 if direction > 0 else -1]
+
+
+def resolve_playlist(keys, actions):
+    """Persistent queues use motion keys so an index cannot select a different animation on reload."""
+    indexes = {a.key: a.index for a in actions}
+    ordered = keys if isinstance(keys, (list, tuple)) else ()
+    return tuple(dict.fromkeys(indexes[k] for k in ordered if isinstance(k, str) and k in indexes))
 
 
 @dataclass(frozen=True, slots=True)

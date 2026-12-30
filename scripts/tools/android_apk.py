@@ -45,7 +45,7 @@ def android_worker(worker: str) -> str:
     config = "await loadPyodide({"
     if worker.count(module) != 1 or worker.count(config) != 1:
         raise SystemExit("Check Flet's Python worker before updating the Android app.")
-    adapter = (SOURCE / "worker.js").read_text(encoding="utf-8")
+    adapter = "\n".join((SOURCE / name).read_text(encoding="utf-8") for name in ("library.js", "worker.js"))
     worker = worker.replace(module, "await androidPyodide(self.pyodideUrl)")
     worker = worker.replace(config, config + ' indexURL: new URL(".", self.pyodideUrl).href,')
     return adapter + "\n" + worker

@@ -243,12 +243,42 @@ class LibraryStore:
                 self.state.scanning = ""
         title = tr("Copied to library", "已复制入库", "ライブラリにコピーしました") if result.created else tr(
             "Already in library", "已在库中，无需重复复制", "ライブラリにあります")
+        if result.copies and not edition.remote():
+            try:
+                await self._offer_desktop_copy(result.copies)
+            except Exception as exc:
+                self.shell.failed(tr("Model copied. Could not update layouts.", "模型已入库，未能更新桌面布局。",
+                                     "コピーしましたが、配置を更新できませんでした。"), exc)
+                return
         show = self.shell.state.destination != routes.LIBRARY
         self.shell.notify("success", title, tr(
             f"{result.count} models · {result.files} files", f"{result.count} 个模型 · {result.files} 个文件",
             f"{result.count} 件のモデル · {result.files} ファイル"),
             tr("View library", "查看资源库", "ライブラリを表示") if show else "",
             (lambda: self.shell.select(routes.LIBRARY)) if show else None)
+
+    async def _offer_desktop_copy(self, copies):
+        from ..services.dialogs import confirm
+
+        db = self.library
+        if db is None:
+            return
+        moves = await asyncio.to_thread(db.desktop_moves, copies)
+        if not moves:
+            return
+        names = tuple(dict.fromkeys(m.layout or tr("Default", "默认布局", "標準") for m in moves))
+        n, count = len(moves), len(names)
+        if await confirm(self.shell.page, tr("Use library copies on the desktop?", "桌面布局改用库内副本？", "配置でコピーを使いますか？"),
+                         tr(f"Update {n} models in {count} layouts. The originals stay linked. Positions and playback stay the same.",
+                            f"更新 {count} 套布局中的 {n} 个角色，保留位置和播放设置。原文件和链接不变。",
+                            f"{count} 件の配置の {n} 体を更新します。位置と再生設定、元のファイルとリンクは保持します。"),
+                         informative=" · ".join(names[:5]) + (" …" if count > 5 else ""),
+                         confirm_label=tr("Use copies", "改用副本", "コピーを使う"),
+                         cancel_label=tr("Keep original links", "保留原引用", "参照を維持")):
+            async with self._scan_lock:
+                if self.library is db:
+                    await asyncio.to_thread(db.move_desktop, moves)
+                    self.shell.desktop.use_copies(moves)
 
     async def rescan(self, folders: tuple[str, ...] | None = None) -> None:
         """Read the folders again. One that is missing (an unplugged disk) keeps its models."""

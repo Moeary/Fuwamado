@@ -40,5 +40,12 @@ async function androidModule(url) {
 
 async function androidPyodide(url) {
   await androidModule(new URL("pyodide.asm.js", url));
-  return androidModule(url);
+  const module = await androidModule(url);
+  return {
+    async loadPyodide(options) {
+      const runtime = await (module.loadPyodide || self.loadPyodide)(options);
+      installAndroidLibrary(runtime.FS);
+      return runtime;
+    },
+  };
 }

@@ -30,7 +30,7 @@ from ...i18n import current_language, tr
 from ...live2d import EditorLive2D
 from ...paths import app_data_dir
 from ...presentation import motions, playback_memory
-from ...presentation.playback import LivePlayback, SpinePlayback, look_choice, restore_range
+from ...presentation.playback import PLAY_MODES, LivePlayback, SpinePlayback, look_choice, next_action, restore_range
 from ...presentation.viewport import Viewport
 from ...spine import EditorSpine
 from ...studio import camera, live2d_colors
@@ -637,7 +637,7 @@ class ViewerStore(StageStore):
         self._apply_window()
 
     def set_play_mode(self, mode: str) -> None:
-        if mode in ("repeat", "once", "sequence", "shuffle"):
+        if mode in PLAY_MODES:
             self.state.play_mode = mode
             self._apply_window()
 
@@ -647,19 +647,10 @@ class ViewerStore(StageStore):
 
     def advance_action(self, direction: int, *, automatic: bool = False) -> None:
         state = self.state
-        order = state.playlist or tuple(a.index for a in state.actions)
-        if automatic:
-            # Skip static poses in auto play. They have no clock to finish.
-            order = tuple(i for i in order if state.actions[i].duration)
-        if not order:
+        index = next_action(state.actions, state.playlist, state.action, state.play_mode, direction, automatic=automatic)
+        if index is None:
             state.paused = True
             return
-        if automatic and state.play_mode == "shuffle" and len(order) > 1:
-            index = random.choice([i for i in order if i != state.action])
-        elif state.action in order:
-            index = order[(order.index(state.action) + direction) % len(order)]
-        else:
-            index = order[0 if direction > 0 else -1]
         self.play_action(index)
 
     def _event(self, event, generation: int) -> None:

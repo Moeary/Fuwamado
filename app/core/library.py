@@ -10,7 +10,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .library_schema import (
@@ -30,6 +30,17 @@ from .library_schema import SCHEMA_VERSION as SCHEMA_VERSION
 from .models import LibraryEntry, LibraryFolder, ScanResult
 
 _ANY = object()
+
+
+@dataclass(frozen=True)
+class DesktopMove:
+    layout: str
+    slot: int
+    old_id: int | None
+    original: Path
+    new_id: int
+    copy: Path
+    settings: str
 
 
 def _relative(path: Path, folder: Path) -> str:
@@ -482,6 +493,41 @@ class Library:
                 self._activate(layout)
             elif self.collection("active_desktop") == layout:
                 self._activate("")
+
+    def desktop_moves(self, copies) -> tuple[DesktopMove, ...]:
+        """Preview only the saved layers referencing an exact input of this import."""
+        pairs = dict(copies)
+        if not pairs:
+            return ()
+        with self._lock:
+            by_id = {key: path for path in pairs if (key := self.model_id(path)) is not None}
+            moves = []
+            for layout, slot, old, source, settings in self._db.execute(
+                    "SELECT layout,slot,model_id,source,settings FROM desktop ORDER BY layout,slot"):
+                path = by_id.get(old) if old else Path(source)
+                if path not in pairs:
+                    continue
+                copy = pairs[path]
+                key = self.model_id(copy)
+                if key and key != old:
+                    moves.append(DesktopMove(layout, slot, old, path, key, copy, settings))
+            return tuple(moves)
+
+    def move_desktop(self, moves: tuple[DesktopMove, ...]) -> None:
+        """Retarget the confirmed rows atomically. The source and each copy keep their own presets."""
+        with self._lock, transaction(self._db):
+            for move in moves:
+                available = self._db.execute("""SELECT 1 FROM models m JOIN folders f ON f.id=m.folder_id
+                    WHERE m.id=? AND m.missing=0 AND f.archived=0 AND f.storage=?""", (move.new_id, MANAGED)).fetchone()
+                if (not available or self.model_id(move.copy) != move.new_id or not move.copy.is_file()
+                        or move.copy.resolve() != move.copy or (move.old_id and self.model_id(move.original) != move.old_id)):
+                    raise LibraryError("The copied model or its source has changed")
+                changed = self._db.execute("""UPDATE desktop SET model_id=?,source=''
+                    WHERE layout=? AND slot=? AND model_id IS ? AND source=? AND settings=?""",
+                    (move.new_id, move.layout, move.slot, move.old_id,
+                     "" if move.old_id else str(move.original), move.settings))
+                if changed.rowcount != 1:
+                    raise LibraryError("A desktop layout changed while you were choosing")
 
     def desktop(self, layout: str = "") -> tuple[tuple[str, dict], ...]:
         with self._lock:

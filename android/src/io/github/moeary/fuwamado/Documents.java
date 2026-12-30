@@ -27,6 +27,7 @@ final class Documents {
     private static final int OPEN = 1, SAVE = 2;
     private static final String PLAYER = "dev.fletanim.wallpaper.PreviewActivity";
     private final Activity activity;
+    private final LibraryFiles library;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private ValueCallback<Uri[]> selection;
     private WebMessagePort channel;
@@ -40,6 +41,7 @@ final class Documents {
 
     Documents(Activity activity) {
         this.activity = activity;
+        library = new LibraryFiles(activity);
     }
 
     void attach(WebView view) {
@@ -129,6 +131,15 @@ final class Documents {
             String id = message.getString("id");
             if (!id.matches("[0-9a-f]{32}")) return;
             String action = message.getString("action");
+            if (action.startsWith("library.")) {
+                io.execute(() -> {
+                    String response = library.respond(message, id);
+                    activity.runOnUiThread(() -> {
+                        if (channel != null) channel.postMessage(new WebMessage(response));
+                    });
+                });
+                return;
+            }
             if (action.equals("create") || action.equals("wallpaper") || action.equals("open")) {
                 if (ticket != null || picking || selection != null) {
                     reply(id, "busy");
@@ -250,6 +261,7 @@ final class Documents {
         if (channel != null) channel.close();
         channel = null;
         stop("cancelled");
+        io.execute(library::close);
         io.shutdown();
     }
 }

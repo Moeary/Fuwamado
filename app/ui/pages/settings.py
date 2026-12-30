@@ -15,6 +15,7 @@ from ...studio import tool_install, toolchain
 from ...studio.settings_manager import SettingsManager
 from ...version import __version__
 from .. import routes
+from ..components import resident
 from ..components.form import badge, choice, group, number_input, path_input, row
 from ..components.model_card import LINKED, MANAGED, RECEIVED, source_label
 from ..components.page_frame import page_frame
@@ -123,7 +124,8 @@ def _general(shell) -> list[ft.Control]:
                 ft.OutlinedButton(tr("Manage", "管理", "管理"), icon=AppIcon.DESKTOP, on_click=lambda _e: shell.enter(routes.DESKTOP)),
                 tr("Manage floating windows and wallpaper playback on Desktop.", "在「桌面」中管理浮窗和壁纸层播放。",
                    "「デスクトップ」でウィンドウと壁紙再生を管理します。")),
-            *([phone_row(shell)] if shell.phone.available() else [])])]),
+            *([phone_row(shell)] if shell.phone.available() else [])]),
+            group(shell, resident.title(), resident.controls(shell))]),
         group(shell, tr("Rendering", "渲染", "レンダリング"), [
             row(shell, tr("Frame rate", "帧率", "フレームレート"), choice(
                 app_config.get("render_fps"), {v: f"{v}" for v in RENDER_FPS},
@@ -312,6 +314,7 @@ def SettingsPage():
     shell = use_shell()
     ft.use_state(shell.library.state)
     ft.use_state(shell.phone.state)
+    ft.use_state(shell.resident.state)
     section = shell.state.settings_section
     tabs = choice(section, {GENERAL: tr("General", "通用", "一般"), EDITOR: tr("Editor", "编辑器", "エディター"),
                             PROGRAMS: tr("Programs", "运行时与程序", "プログラム"), **({} if edition.remote() else {ASSISTANT: tr("AI assistant", "AI 助手", "AI")}),

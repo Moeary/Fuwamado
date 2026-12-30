@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..core import spine_mix
-from .playback import look_choice, restore_range
+from .playback import PLAY_MODES, look_choice, resolve_playlist, restore_range
 
 
 def capture(state, look):
@@ -35,13 +35,10 @@ def restore(data, kind, actions, looks, family=""):
     action = current.get(key) if isinstance(key, str) else None
     speed = data.get("speed")
     mode = data.get("mode")
-    queue = data.get("playlist")
-    ordered = queue if isinstance(queue, (list, tuple)) else ()
     return Choices(action.index if action else None,
                    look_choice(data.get("look"), looks),
                    speed if type(speed) in (float, int) and .1 <= speed <= 4 else 1.,
                    data.get("mirrored") is True,
-                   mode if mode in ("repeat", "once", "sequence", "shuffle") else "repeat",
-                   tuple(dict.fromkeys(current[k].index for k in ordered if isinstance(k, str) and k in current)),
+                   mode if mode in PLAY_MODES else "repeat", resolve_playlist(data.get("playlist"), actions),
                    restore_range(data.get("span"), action.duration or 86400.) if action else None,
                    spine_mix.restore(data.get("mixer"), {a.motion for a in actions}, family or ""))

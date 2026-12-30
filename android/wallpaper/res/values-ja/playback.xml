@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="play_motion">モーション</string>
+    <string name="play_automatic">自動選択</string>
+    <string name="play_options">再生設定</string>
+    <string name="play_speed">再生速度</string>
+    <string name="play_rate">フレームレート</string>
+    <string name="play_saver">バッテリー駆動時や省電力モードでは 15 fps に制限</string>
+    <string name="play_pause">再生を一時停止</string>
+    <string name="play_paused">一時停止中</string>
+    <string name="play_failed">再生設定を保存できませんでした</string>
+</resources>

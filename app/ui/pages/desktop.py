@@ -7,11 +7,12 @@ from ... import edition
 from ...core.models import SPINE
 from ...i18n import tr
 from .. import routes
+from ..components import resident
 from ..components.desktop_dialog import layer_names, pet_controls
 from ..components.desktop_map import PlacementMap
 from ..components.form import badge, card, note
 from ..components.page_frame import message, page_frame
-from ..icons import AppIcon, NavIcon
+from ..icons import AppIcon, NavIcon, StateIcon
 from ..stores.app_state import use_shell
 from ..stores.desktop import MOST
 from ..theme import palette_for, text_style
@@ -21,7 +22,7 @@ from ..tokens import TYPE, Radius, Size, Space
 def _choose(shell, *, empty=False, disabled=False):
     label = tr("Choose model", "选择模型", "モデルを選択") if empty else tr("Add model", "添加模型", "モデルを追加")
     args = dict(key="desktop-add", disabled=disabled, icon=AppIcon.ADD, on_click=lambda _e: shell.choose_desktop_model())
-    if shell.state.layout.minimal_bar and not empty:
+    if shell.state.layout.tight_header and not empty:
         return ft.IconButton(tooltip=label, **args)
     return ft.FilledButton(label, **args)
 
@@ -84,6 +85,25 @@ def _layout_controls(shell):
     return ft.Row(wrap=True, spacing=Space.MD, run_spacing=Space.XS, controls=actions)
 
 
+def _all_models(shell):
+    """Keep the two reversible controls in reach even with a long list or a short window."""
+    store = shell.desktop
+    state = store.state
+
+    def action(key, label, icon, perform):
+        options = dict(key=key, icon=icon, disabled=state.opening, on_click=lambda _: perform())
+        if shell.state.layout.wide_page:
+            return ft.TextButton(label, **options)
+        return ft.IconButton(tooltip=label, **options)
+
+    show = tr("Show models", "恢复显示", "再表示") if state.all_hidden else tr("Hide all", "全部隐藏", "すべて隠す")
+    play = tr("Resume all", "恢复播放", "再開") if state.all_paused else tr("Pause all", "全部暂停", "すべて一時停止")
+    return ft.Row(tight=True, spacing=0, controls=[
+        action("desktop-hide-all", show, StateIcon.VISIBLE.pick(state.all_hidden), lambda: shell.page.run_task(store.hide_all)),
+        action("desktop-pause-all", play, StateIcon.PLAY_PAUSE.pick(not state.all_paused), store.pause_all),
+        resident.button(shell)])
+
+
 @ft.component
 def _Models():
     shell = use_shell()
@@ -107,13 +127,15 @@ def _Models():
                    f"恢复 {n} 个模型的图层、位置与播放设置。", f"{n} 件のモデルのレイヤー、位置、再生設定を復元します。"),
                 actions=[ft.FilledButton(tr("Restore layout", "恢复布局", "配置を復元"), icon=AppIcon.REPLAY, key="desktop-restore",
                                          disabled=state.opening, on_click=lambda _: shell.page.run_task(store.restore_layout)),
-                         _choose(shell, empty=True, disabled=state.opening)]), below=_layout_controls(shell))
+                         _choose(shell, empty=True, disabled=state.opening)]), below=_layout_controls(shell),
+                              actions=[resident.button(shell)])
         return page_frame(shell, title, message(
             shell, NavIcon.DESKTOP.rest, tr("No desktop models yet", "桌面上还没有模型", "デスクトップにモデルがありません"),
             tr("Choose a model, preview its motion on Stage, then place it behind your apps or in a floating window.",
                "选择模型，在舞台确认动作，再放到壁纸层或浮窗中播放。",
                "モデルを選び、ステージで動きを確認してから壁紙やウィンドウに表示します。"),
-            actions=[_choose(shell, empty=True, disabled=state.opening)]), below=_layout_controls(shell))
+            actions=[_choose(shell, empty=True, disabled=state.opening)]), below=_layout_controls(shell),
+                          actions=[resident.button(shell)])
     pet = next((p for p in state.pets if p.number == state.selected), state.pets[-1])
     preview = PlacementMap(state.pets, pet, state.screens, layout.desktop_map_size)
     settings = pet_controls(shell, pet)
@@ -122,19 +144,26 @@ def _Models():
             ft.Container(expand=True, content=preview), ft.Container(width=Size.SMALL_DIALOG, content=settings)])]
     else:
         panels = [preview, settings]
+    hint = note(shell, tr("Each model plays independently. Save again after moving a window to keep its new position.",
+                          "桌面模型独立播放。移动或调整窗口后，再次保存布局即可记住新位置。",
+                          "各モデルは独立して再生されます。移動や調整の後はもう一度配置を保存してください。"))
+    tools = ft.Row(tight=True, wrap=True, alignment=ft.MainAxisAlignment.END, controls=[
+        ft.TextButton(tr("Refresh", "刷新状态", "更新"), icon=AppIcon.RESCAN, on_click=lambda _e: store.refresh()),
+        ft.TextButton(tr("Put all away", "全部收回", "すべて片付ける"), icon=AppIcon.REMOVE, disabled=state.opening,
+                      on_click=lambda _e: shell.page.run_task(store.dismiss))])
     rows = [
+        *([note(shell, tr("Paused for another fullscreen app", "其他应用处于全屏，桌面播放已暂停", "全画面アプリのため一時停止中"))]
+          if state.fullscreen else []),
+        *([note(shell, tr("Battery saver · 15 FPS", "电池节能 · 15 帧/秒", "省電力 · 15 FPS"))] if state.on_battery else []),
         ft.Row(scroll=ft.ScrollMode.AUTO, spacing=Space.SM, controls=[_tile(shell, p, p == pet) for p in state.pets]),
         *panels,
         ft.Divider(height=1),
-        note(shell, tr("Each model plays independently. Save again after moving a window to keep its new position.",
-                       "桌面模型独立播放。移动或调整窗口后，再次保存布局即可记住新位置。",
-                       "各モデルは独立して再生されます。移動や調整の後はもう一度配置を保存してください。")),
-        ft.Row(wrap=True, alignment=ft.MainAxisAlignment.END, controls=[
-            ft.TextButton(tr("Refresh", "刷新状态", "更新"), icon=AppIcon.RESCAN, on_click=lambda _e: store.refresh()),
-            ft.TextButton(tr("Put all away", "全部收回", "すべて片付ける"), icon=AppIcon.REMOVE, disabled=state.opening,
-                          on_click=lambda _e: shell.page.run_task(store.dismiss))])]
+        *([ft.Row(controls=[ft.Container(expand=True, content=hint), tools])] if layout.wide_page else [hint, tools])]
+    if layout.tight_header:
+        title = routes.label(routes.DESKTOP)
     return page_frame(shell, title, ft.Column(rows, expand=True, scroll=ft.ScrollMode.AUTO, spacing=Space.LG), below=_layout_controls(shell),
-                      actions=[badge(shell, f"{count} / {MOST}"), _choose(shell, disabled=state.opening or count >= MOST)],
+                      actions=[*([badge(shell, f"{count} / {MOST}")] if not layout.tight_header else []), _all_models(shell),
+                               _choose(shell, disabled=state.opening or count >= MOST)],
                       max_width=Size.FORM_MAX_WIDTH + Size.INSPECTOR)
 
 
@@ -145,25 +174,46 @@ def _Wallpaper():
     run = shell.page.run_task
     editor, _ = ft.use_state(shell.editor.state)
     viewer, _ = ft.use_state(shell.viewer.state)
-    stage = editor if shell.stage == routes.EDITOR else viewer
+    editing = shell.stage == routes.EDITOR
+    stage = editor if editing else viewer
+
+    async def preview():
+        if not shell.select(routes.EDITOR if editing else routes.VIEWER):
+            return
+        shell.state.placing = True
+        if editing:
+            await shell.editing.export_android(True)
+        else:
+            await shell.viewing.wallpaper()
+
+    stage_notes = [note(shell, tr("Choose a Spine model and its motion, then preview it as wallpaper.",
+                                  "选择 Spine 模型和动作，再从舞台预览动态壁纸。",
+                                  "Spine モデルと動きを選び、ステージから壁紙をプレビューします。"))]
     actions = [_choose(shell, empty=True)]
     if stage.kind == SPINE and stage.phase == "ready":
-        actions.append(ft.OutlinedButton(tr("Return to Stage", "返回舞台", "ステージに戻る"), icon=AppIcon.START,
-                                         on_click=lambda _e: shell.enter(routes.VIEWER)))
+        motion = editor.animation if editing else ""
+        if not editing and viewer.action is not None and 0 <= viewer.action < len(viewer.actions):
+            motion = viewer.actions[viewer.action].label
+        stage_notes = [ft.Text(" · ".join(filter(None, (stage.name, motion))), max_lines=2,
+                               overflow=ft.TextOverflow.ELLIPSIS, style=text_style(TYPE.label))]
+        actions = [ft.FilledButton(tr("Preview motion", "预览当前动作", "現在の動きを確認"), icon=AppIcon.BACKDROP,
+                                   key="wallpaper-stage", on_click=lambda _: run(preview)),
+                   ft.OutlinedButton(tr("Return to Stage", "返回舞台", "ステージに戻る"), icon=AppIcon.START,
+                                     on_click=lambda _e: shell.enter(routes.VIEWER)),
+                   ft.TextButton(tr("Choose model", "选择模型", "モデルを選択"), key="desktop-add",
+                                 on_click=lambda _: shell.choose_desktop_model())]
     return page_frame(shell, tr("Live wallpaper", "动态壁纸", "ライブ壁紙"), ft.Column(
-        expand=True, scroll=ft.ScrollMode.AUTO, spacing=Space.LG, controls=[
+        expand=True, scroll=ft.ScrollMode.AUTO, spacing=Space.LG, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
             card(shell, [ft.Icon(AppIcon.BACKDROP, size=Size.ICON_EMPTY, color=palette_for(shell.page).primary),
                          ft.Text("Live2D · Spine", style=text_style(TYPE.section_title_compact)),
-                         note(shell, tr("Open the native player to import a ZIP. Choose a single model, adjust its placement and confirm in Android's preview.",
-                                        "打开原生播放器导入 ZIP。主屏一次播放一个模型，调整位置后在 Android 系统预览中确认。",
-                                        "専用プレーヤーで ZIP を読み込み、1 体のモデルの位置を調整して Android のプレビューで確定します。")),
+                         note(shell, tr("Import a ZIP with one model. Set placement, speed, frame rate and battery saving in the player, then confirm in Android’s preview.",
+                                        "打开播放器，导入只含一个模型的 ZIP。可调整位置、速度、帧率和省电选项，再到 Android 系统预览中确认。",
+                                        "モデル 1 体を含む ZIP を開き、位置・速度・フレームレート・省電力を設定してから Android のプレビューで確定します。")),
                          ft.Row(wrap=True, controls=[ft.FilledButton(
                              tr("Open wallpaper player", "打开壁纸播放器", "壁紙プレーヤーを開く"), icon=AppIcon.BACKDROP,
                              key="native-wallpaper", on_click=lambda _e: run(shell.editing.wallpaper))])]),
             card(shell, [ft.Text(tr("From Stage", "从舞台选择", "ステージから選択"), style=text_style(TYPE.subtitle)),
-                         note(shell, tr("Choose a Spine model and its motion, then preview it as wallpaper.",
-                                        "选择 Spine 模型和动作，再从舞台预览动态壁纸。",
-                                        "Spine モデルと動きを選び、ステージから壁紙をプレビューします。")),
+                         *stage_notes,
                          ft.Row(wrap=True, controls=actions)])]), max_width=Size.FORM_MAX_WIDTH)
 
 

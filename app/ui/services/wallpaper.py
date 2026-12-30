@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import multiprocessing
+import signal
 import sys
 from contextlib import suppress
 from multiprocessing.shared_memory import SharedMemory
@@ -18,6 +19,33 @@ from flet_anim import pet
 from flet_anim.core.session import Frame
 from flet_anim.pet import _surface as native_surface
 from flet_anim.pet._flet import FletWindow
+
+
+def _mac_menu(managed: bool):
+    # FletAnim 0.9.0 adds its own status item for a wallpaper. Avoid two
+    # independent pause controls. Preserve any override set in the old menu.
+    if sys.platform == "darwin":
+        with suppress(ImportError, AttributeError, RuntimeError):
+            from flet_anim.pet import _mac_wallpaper
+
+            if host := _mac_wallpaper._host:
+                host.item.setVisible_(not managed or host.paused or host.index != 0)
+
+
+def manage_menu(managed: bool):
+    """Restore the original menu as soon as the application tray goes away."""
+    if sys.platform != "darwin":
+        return
+    host = _host
+    if host is None:
+        _mac_menu(managed)
+        return
+
+    async def send():
+        with suppress(OSError, RuntimeError, TimeoutError):
+            await host.call(0, "menu", managed)
+
+    host.loop.create_task(send())
 
 
 def _run(pipe) -> None:
@@ -34,6 +62,9 @@ async def _serve(pipe) -> None:
     loop.add_reader(pipe.fileno(), incoming.set)
 
     async def handle(number, action, value):
+        if action == "menu":
+            _mac_menu(value)
+            return
         if action == "open":
             size, settings = value
 
@@ -227,6 +258,26 @@ class _MacWindow(FletWindow):
 
 
 class _LinuxWindow(FletWindow):
+    async def close(self) -> None:
+        # Each floating pet owns a stateless Linux client process. Destroying
+        # Flutter's implicit GTK view can crash its raster thread on unmap.
+        # Let the runner handle SIGTERM instead. The parent owns the player,
+        # layout and IPC. Always leave their normal cleanup to FletWindow.
+        child = self._process
+        requested = False
+        try:
+            if child is not None and child.returncode is None:
+                with suppress(OSError):
+                    child.terminate()
+                    requested = True
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(child.wait(), timeout=2)
+        finally:
+            await super().close()
+        # Only a signal we requested is an expected exit. Report crashes.
+        if requested and self.exit_code == -signal.SIGTERM:
+            self.exit_code = 0
+
     def _set(self, page, opts, *, place=True):
         # window_manager 0.5.2 has no Linux shadow API. Sending shadow=False
         # aborts the remaining Flet update, including frameless and always_on_top.
@@ -242,9 +293,71 @@ class _LinuxWindow(FletWindow):
             page.window.always_on_top = False
 
 
+class _LinuxPet:
+    """Keep the player and its last pose, with a GTK client only while shown.
+
+    Unmapping a live Flutter view can strand its next frame on X11 or crash
+    the raster thread on Wayland. A transparent window would still occupy
+    a tile or intercept input. DesktopPet serializes apply, draw and close.
+    """
+
+    name = FletWindow.name
+
+    def __init__(self, logical, notify):
+        self.logical, self.notify = logical, notify
+        self.client: _LinuxWindow | None = None
+        self.last: Frame | None = None
+        self.exit_code = None
+
+    async def open(self, settings):
+        return await self.apply(settings)
+
+    async def apply(self, settings):
+        if not settings.visible:
+            await self._withdraw()
+            return settings
+        if self.client is not None:
+            return await self.client.apply(settings)
+
+        def forward(*event):
+            # A retired window must never close its replacement.
+            if self.client is client:
+                self.notify(*event)
+
+        client = _LinuxWindow(self.logical, forward)
+        try:
+            async with asyncio.timeout(30):
+                resolved = await client.open(settings)
+                if self.last is not None:
+                    await client.draw(self.last)
+                if client.exit_code is not None:
+                    raise RuntimeError(f"Desktop client exited during startup ({client.exit_code})")
+        except BaseException:
+            await client.close()
+            raise
+        self.client = client
+        self.exit_code = None
+        return resolved
+
+    async def draw(self, frame):
+        if self.client is not None:
+            await self.client.draw(frame)
+        self.last = frame
+
+    async def _withdraw(self):
+        client, self.client = self.client, None
+        if client is not None:
+            await client.close()
+            self.exit_code = client.exit_code
+
+    async def close(self):
+        self.last = None
+        await self._withdraw()
+
+
 def _surface(backend, logical, notify):
     if sys.platform == "linux" and backend in ("auto", "flet"):
-        return _LinuxWindow(logical, notify)
+        return _LinuxPet(logical, notify)
     if sys.platform == "darwin" and backend in ("auto", "flet"):
         return _MacWindow(logical, notify)
     return native_surface(backend, logical, notify)

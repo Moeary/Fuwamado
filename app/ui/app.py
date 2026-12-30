@@ -76,7 +76,9 @@ def mount(page: ft.Page, *, size: tuple[float, float], theme_override: str = "",
 
     async def on_window_event(event: ft.WindowEvent) -> None:
         if event.type == ft.WindowEventType.CLOSE:
-            await shell.close()
+            await shell.resident.request_close()
+        elif event.type == ft.WindowEventType.RESTORE:
+            await shell.resident.restored()
 
     page.window.prevent_close = True
     page.window.on_event = on_window_event

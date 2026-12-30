@@ -57,7 +57,8 @@ async def _main(page: ft.Page) -> None:
     Links.open_ticket, Links.close_ticket = folders.open_ticket, folders.close_ticket
     page.run_task(_start_live2d)
     shell = await open_page(page)
-    if edition.android():
+    android = edition.android()
+    if android:
         from .android import bind_back
 
         unbind = bind_back(shell)
@@ -68,13 +69,26 @@ async def _main(page: ft.Page) -> None:
 
         page.on_close = closed
     print("Fuwamado is ready", flush=True)  # in the browser's console: scripts/tools/web_smoke.py waits for it
-    if not storage.owner:
+    if not storage.owner and android:
+        shell.notify("warning", tr("Changes won't be saved", "本次更改不会保存", "変更は保存されません"),
+                     tr("Local storage is unavailable. Export your work before reopening the app.",
+                        "暂时无法写入本机存储。请先导出工程，再重新打开应用。",
+                        "端末に保存できません。作業をエクスポートしてからアプリを開き直してください。"), long=True)
+    elif not storage.owner:
         shell.notify("warning", tr("Nothing is saved in this tab", "此标签页的内容不会保存", "このタブの内容は保存されません"),
                      tr("Fuwamado is open in another tab, or the browser allows no storage.",
                         "Fuwamado 已在另一个标签页打开，或浏览器不允许存储。",
                         "Fuwamado が別のタブで開かれているか、ブラウザーが保存を許可していません。"), long=True)
-    storage.keep_saving(page, shell.library, lambda exc: shell.notify(
-        "error", tr("Could not save to the browser", "无法写入浏览器存储", "ブラウザーに保存できません"), str(exc)))
+
+    def save_failed(exc):
+        if android:
+            shell.notify("warning", tr("Could not save on this device", "本机保存失败", "端末に保存できませんでした"),
+                         tr("Check free space. The app will retry automatically.",
+                            "请检查剩余存储空间，应用会自动重试。", "空き容量を確認してください。自動的に再試行します。"))
+        else:
+            shell.notify("error", tr("Could not save to the browser", "无法写入浏览器存储", "ブラウザーに保存できません"), str(exc))
+
+    storage.keep_saving(page, shell.library, save_failed)
     await asyncio.sleep(1)
     await _load_later()
 

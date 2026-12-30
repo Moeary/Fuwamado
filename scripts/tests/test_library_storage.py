@@ -329,6 +329,44 @@ class Links(Case):
 
 
 class Copies(Case):
+    def test_move_only_confirmed_links_and_fallbacks_then_restore_offline(self):
+        db = self.linked()
+        linked, = db.entries()
+        db.save_desktop([(linked.id, "", {"x": 7}), (None, "@lumi", {"x": 33})])
+        db.save_desktop([(None, str(self.file), {"speed": .75})], "Night", create=True)
+        copied = import_models(db, self.file)
+        self.assertEqual(db.desktop()[0][0], str(self.file))  # declining the offer leaves both layouts alone
+        repeated = import_models(db, self.file)
+        self.assertFalse(repeated.created)
+        self.assertEqual(copied.copies, repeated.copies)
+        moves = db.desktop_moves(copied.copies)
+        self.assertEqual([(m.layout, m.slot) for m in moves], [("", 0), ("Night", 0)])
+        db.move_desktop(moves)
+        self.assertFalse(db.desktop_moves(copied.copies))
+        db.remove_folder(str(self.root))
+        self.root.rename(self.root.with_name("unplugged"))
+        snap = backup(db, self.root.parent)
+        other = self.library(snap.folder / "library.db")
+        private, = other.entries()
+        self.assertTrue(Path(private.path).is_file())
+        self.assertEqual(other.desktop(), ((private.path, {"x": 7}), ("@lumi", {"x": 33})))
+        self.assertEqual(other.desktop("Night"), ((private.path, {"speed": .75}),))
+        self.assertEqual(other.layouts()[0], "Night")
+
+    def test_move_rolls_back_if_another_window_changes_a_later_slot(self):
+        db = self.linked()
+        linked, = db.entries()
+        db.save_desktop([(linked.id, "", {"x": 1}), (linked.id, "", {"x": 2})])
+        copied = import_models(db, self.file)
+        moves = db.desktop_moves(copied.copies)
+        self.library().save_desktop([(linked.id, "", {"x": 1}), (linked.id, "", {"x": 3})])
+        with self.assertRaises(LibraryError):
+            db.move_desktop(moves)
+        self.assertEqual(db.desktop(), ((linked.path, {"x": 1}), (linked.path, {"x": 3})))
+        db.remove_folder(copied.path)
+        with self.assertRaises(LibraryError):
+            db.move_desktop(moves)
+
     def test_inherit_settings_once_keep_personal_copy_independent(self):
         db = self.linked()
         original, = db.entries()
@@ -419,6 +457,7 @@ class Copies(Case):
                     target.write(path, "sub/" + path.name)
             target.writestr("sub/unused.txt", b"unused")
         result = import_models(db, archive)
+        self.assertEqual(result.copies, ())
         archive.unlink()
         self.assertEqual(result.files, 3)
         entry, = db.entries()

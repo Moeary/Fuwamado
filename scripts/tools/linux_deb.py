@@ -67,7 +67,7 @@ Priority: optional
 Installed-Size: {size}
 Conflicts: {other}
 Depends: libc6 (>= 2.39), libgtk-3-0t64, libstdc++6, libgl1, libegl1, libgles2, libgtk-layer-shell0, zlib1g, zenity, xdg-utils
-Recommends: libgl1-mesa-dri, libegl-mesa0, fonts-noto-cjk
+Recommends: libgl1-mesa-dri, libegl-mesa0, fonts-noto-cjk, libayatana-appindicator3-1
 Homepage: https://github.com/Moeary/Fuwamado
 Description: Fuwamado animation editor and desktop player
  Includes {"Spine" if slim else "Live2D, Spine, phone access"} and the Lumi sample.

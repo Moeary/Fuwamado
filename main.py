@@ -21,12 +21,12 @@ The same file starts the browser edition (app/wasm); the server edition is ``pyt
 from __future__ import annotations
 
 import argparse
-import asyncio
 import math
 import os
 import sys
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 if sys.platform == "emscripten":  # the browser edition: set before app/paths.py is read
     os.environ.setdefault("FUWAMADO_DATA_DIR", "/data")
@@ -37,14 +37,15 @@ from app import bootstrap
 
 bootstrap.prepare_environment()  # before flet_anim looks for its native runtimes
 
-import flet as ft
-import flet_anim as anim
-
-from app.ui import routes
-from app.ui.app import mount
+# Spawned helpers re-import this file. Keep the editor, renderers and Flet
+# out of the tray process so it can report readiness before the timeout.
+if TYPE_CHECKING:
+    import flet as ft
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
+    from app.ui import routes
+
     parser = argparse.ArgumentParser(prog="fuwamado")
     parser.add_argument("--open", type=Path)
     parser.add_argument("--add-folder", type=Path)
@@ -68,6 +69,27 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 async def main(page: ft.Page, *, args: argparse.Namespace) -> None:
+    import asyncio
+
+    from app.config import app_config
+    from app.desktop.instance import Instance
+
+    # A normal relaunch must not clean the background player's temporary files.
+    # Development commands with explicit input retain their own launch behavior.
+    instance = None
+    if not (args.open or args.add_folder or args.shot or args.route) and app_config.get("keep_running"):
+        try:
+            instance = Instance.claim(notify=True)
+        except OSError:
+            pass  # A filesystem without advisory locking must still allow the app to open.
+        else:
+            if instance is None:
+                from app.ui.services import own_client
+
+                await own_client.close(page, None)
+                return
+    from app.ui.app import mount
+
     page.title = "Fuwamado"
     page.padding = 0
     width, height = args.viewport
@@ -80,6 +102,7 @@ async def main(page: ft.Page, *, args: argparse.Namespace) -> None:
     page.update()  # now: the client's first resize event would overwrite a size not sent yet
     await asyncio.to_thread(bootstrap.prepare)
     shell = mount(page, size=(width, height), theme_override=args.theme, language_override=args.lang)
+    shell.resident.instance = instance
     await shell.start()
     if report := os.environ.get("FUWAMADO_SMOKE_REPORT"):
         from app.ui import smoke
@@ -109,4 +132,6 @@ if __name__ == "__main__":
 
         start.run()
     else:
+        import flet_anim as anim
+
         anim.run_desktop(partial(main, args=parse_args(sys.argv[1:])))

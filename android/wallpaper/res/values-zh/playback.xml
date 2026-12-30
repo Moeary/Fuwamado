@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="play_motion">动作</string>
+    <string name="play_automatic">自动选择</string>
+    <string name="play_options">播放设置</string>
+    <string name="play_speed">速度</string>
+    <string name="play_rate">帧率</string>
+    <string name="play_saver">用电池或开启省电模式时最多 15 帧/秒</string>
+    <string name="play_pause">暂停播放</string>
+    <string name="play_paused">已暂停</string>
+    <string name="play_failed">无法保存播放设置</string>
+</resources>

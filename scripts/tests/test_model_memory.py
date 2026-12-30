@@ -10,6 +10,7 @@ isolate()
 
 from app.core.spine_mix import Overlay
 from app.presentation.desktop_map import Box, Map, workspace
+from app.presentation.playback import next_action, resolve_playlist
 from app.presentation.playback_memory import capture, restore
 from app.ui.services.desktop import displays
 
@@ -19,6 +20,17 @@ def actions(keys):
 
 
 class Playback(unittest.TestCase):
+    def test_queue_ignores_removed_actions_and_skips_static_poses_only_for_autoplay(self):
+        catalog = actions(["idle", "pose", "wave"])
+        catalog[1].duration = 0
+        order = resolve_playlist(["gone", "wave", "pose", "idle", None, "idle"], catalog)
+        self.assertEqual(order, (2, 1, 0))
+        self.assertEqual(next_action(catalog, order, 2, "sequence"), 1)
+        self.assertEqual(next_action(catalog, order, 2, "sequence", automatic=True), 0)
+        self.assertEqual(next_action(catalog, order, 0, "shuffle", automatic=True), 2)
+        self.assertIsNone(next_action(catalog, (1,), 1, "sequence", automatic=True))
+        self.assertEqual(next_action(catalog, (), None, "sequence", -1), 2)
+
     def test_reorder_and_stale_items(self):
         state = SimpleNamespace(kind="spine", actions=actions(["idle", "wave", "jump"]), action=1, mirrored=True,
                                 speed=.5, play_mode="sequence", playlist=(0, 2, 1), play_range=(.3, 1.4),

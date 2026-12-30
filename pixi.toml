@@ -1,6 +1,6 @@
 [workspace]
 name = "Fuwamado"
-version = "0.2.0"
+version = "0.3.0"
 description = "Live2D and Spine model library and animation editor for desktop and web"
 authors = ["Moeary"]
 channels = ["conda-forge"]
@@ -38,6 +38,7 @@ mcp = ">=1.28,<2"
 ruff = ">=0.12"
 
 [tasks]
+resident-test = { cmd = "python scripts/tools/check_resident.py", description = "用真实系统托盘和 Lumi 验证关窗常驻、恢复及托盘故障回退，可加 --compact" }
 local-anim = { cmd = "python scripts/tools/local_anim.py", description = "使用本地 FletAnim 源码运行应用、测试或模型验收" }
 studio = { cmd = "python scripts/tools/local_anim.py start", description = "联调工作台，使用相邻的 FletAnim 和已构建的配套运行库" }
 studio-live2d = { cmd = "python scripts/tools/local_anim.py live2d-native", description = "单独编译配套 Live2D 桥接库，保留固定版本运行库" }

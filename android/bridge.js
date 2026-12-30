@@ -31,14 +31,17 @@ assets.onmessage = async ({ data: { id, path } }) => {
 };
 
 // The Python worker and the main document share this local origin. Only the main
-// frame receives a port for picker transfers and the optional local wallpaper preview.
+// frame receives a port. Queue an early library load until onPageFinished connects it.
+const files = new BroadcastChannel("fuwamado-android-save");
+let connected;
+const documentsReady = new Promise(resolve => { connected = resolve; });
+files.onmessage = async message => (await documentsReady).postMessage(message.data);
 window.addEventListener("message", function receive(event) {
   if (event.data !== "fuwamado-documents" || event.ports.length !== 1) return;
   window.removeEventListener("message", receive);
   const port = event.ports[0];
-  const files = new BroadcastChannel("fuwamado-android-save");
-  files.onmessage = message => port.postMessage(message.data);
   port.onmessage = message => files.postMessage(message.data);
+  connected(port);
   window.addEventListener("pagehide", () => {
     files.close();
     port.close();

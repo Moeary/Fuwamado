@@ -32,6 +32,10 @@ DEFAULTS: dict[str, Any] = {
     "text_scale": 1.0,
     "library_sort": "name",
     "restore_desktop": False,
+    "keep_running": False,
+    "desktop_hotkey": False,
+    "pause_fullscreen": False,
+    "battery_saver": False,
     "remember_playback": True,
     "render_fps": 60,
     "render_scale": 1.5,  # 2.0 halves the frame rate of a full-size stage (measured on an M5)

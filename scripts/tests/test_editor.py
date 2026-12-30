@@ -379,9 +379,12 @@ class Live2DEditorTest(CameraChecks, PageCase):
         store.create_animation("Wave", 1.0)  # refused: the name is taken
         self.assertEqual(len(self.doc.animations()), count + 1)
         store.toggle_play()
-        await asyncio.sleep(0.2)
-        self.assertGreater(store.time, 0.05)
-        store.pause()
+        try:
+            async with asyncio.timeout(3):
+                while store.time <= 0.05:
+                    await asyncio.sleep(.01)
+        finally:
+            store.pause()
         store.delete_animation()
         self.assertNotIn("Wave", self.doc.animations())
 

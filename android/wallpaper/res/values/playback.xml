@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="play_motion">Motion</string>
+    <string name="play_automatic">Automatic</string>
+    <string name="play_options">Playback</string>
+    <string name="play_speed">Speed</string>
+    <string name="play_rate">Frame rate</string>
+    <string name="play_saver">Limit to 15 fps when unplugged or in Battery Saver</string>
+    <string name="play_pause">Pause playback</string>
+    <string name="play_paused">Paused</string>
+    <string name="play_failed">Could not save playback settings</string>
+</resources>

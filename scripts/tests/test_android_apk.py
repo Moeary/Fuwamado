@@ -32,6 +32,28 @@ with mock.patch.object(sys, "path", [str(ROOT / "scripts/tools"), *sys.path]):
 
 
 class Offline(unittest.TestCase):
+    def test_playback_dialog_translations_cover_all_layout_strings(self):
+        root = apk.SOURCE / "wallpaper/res"
+        labels = {value.removeprefix("@string/") for view in ET.parse(root / "layout/playback.xml").iter()
+                  for value in view.attrib.values() if value.startswith("@string/")}
+        expected = labels | {"play_options", "play_automatic", "play_paused", "play_failed"}
+        for folder in ("values", "values-zh", "values-ja"):
+            with self.subTest(folder=folder):
+                strings = ET.parse(root / folder / "playback.xml").getroot()
+                self.assertEqual({s.get("name") for s in strings if s.text and s.text.strip()}, expected)
+
+    def test_staging_requires_each_player_hook_exactly_once(self):
+        with tempfile.TemporaryDirectory() as name:
+            source = Path(name) / "Playback.java"
+            for bad in ("missing", "draw draw"):
+                source.write_text(bad, encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    apk.android_wallpaper._edit(source, {"draw": "scheduled"})
+                self.assertEqual(source.read_text(encoding="utf-8"), bad)
+            source.write_text("draw", encoding="utf-8")
+            apk.android_wallpaper._edit(source, {"draw": "scheduled"})
+            self.assertEqual(source.read_text(encoding="utf-8"), "scheduled")
+
     def test_only_the_app_origin_enables_native_saves(self):
         location = SimpleNamespace(origin="https://example.org")
         js = SimpleNamespace(location=location, FUWAMADO_WALLPAPER=True)

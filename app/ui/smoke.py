@@ -20,7 +20,7 @@ import traceback
 from pathlib import Path
 
 from ..core.runtimes import demo_model
-from ..paths import app_data_dir, is_packaged
+from ..paths import ROOT, app_data_dir, is_packaged, windows_portable
 from ..version import __version__
 from .stores.viewer import FAILED, READY
 
@@ -49,6 +49,40 @@ async def _play(shell, model: str) -> dict:
     }
 
 
+async def _background(shell, player) -> dict:
+    """Exercise the installed native helper without installing a login item."""
+    from ..desktop.login import FLAG, command
+
+    store = shell.resident
+    await store.apply("keep_running", True)
+    try:
+        async with asyncio.timeout(12):
+            while not store.state.status.tray:
+                if store.state.problem:
+                    raise RuntimeError(store.state.problem)
+                await asyncio.sleep(.1)
+        launcher = command()
+        if windows_portable():
+            exe = ROOT.parent / "Fuwamado.exe"
+            if launcher != [str(exe), FLAG] or not exe.is_file():
+                raise RuntimeError("Unexpected portable login command")
+        elif launcher[-1] != sys.executable or not Path(sys.executable).is_file():
+            raise RuntimeError("Unexpected packaged login command")
+        await shell.page.window.close()
+        async with asyncio.timeout(10):
+            while not store.state.hidden:
+                await asyncio.sleep(.1)
+            count = player.frames_rendered
+            while player.frames_rendered < count + 4:
+                await asyncio.sleep(.1)
+        await store.dispatch("show")
+        if store.state.hidden or not shell.page.window.visible:
+            raise RuntimeError("Could not restore the hidden manager")
+        return {"tray": True, "frames": player.frames_rendered - count}
+    finally:
+        await store.apply("keep_running", False)
+
+
 async def _desktop(shell, *, keep_wallpaper: bool = False) -> dict:
     """The model in a window of its own, which a build draws with itself instead of a downloaded client."""
     store = shell.desktop
@@ -60,6 +94,22 @@ async def _desktop(shell, *, keep_wallpaper: bool = False) -> dict:
     number = store.state.pets[-1].number
     window = store._windows[number]
     shown = {"size": list(window.size), "drawn": any((await window.player.flush(timeout=TIMEOUT)).pixels)}
+    if os.environ.get("FUWAMADO_SMOKE_RESIDENT"):
+        # Exercise the tray action before switching to the native wallpaper.
+        # An apparently visible GTK client can have a stalled image channel.
+        await store.hide_all()
+        if window.settings.visible:
+            raise RuntimeError("Could not hide the floating model")
+        await store.hide_all()
+        if window.closed or not window.settings.visible:
+            raise RuntimeError("Could not restore the floating model")
+        count = window.player.frames_rendered
+        async with asyncio.timeout(10):
+            while window.player.frames_rendered < count + 2:
+                await asyncio.sleep(.05)
+        shown["resumed_frames"] = window.player.frames_rendered - count
+    if not earlier and os.environ.get("FUWAMADO_SMOKE_RESIDENT") and not os.environ.get("FUWAMADO_SMOKE_WALLPAPER"):
+        shown["resident"] = await _background(shell, window.player)
     if os.environ.get("FUWAMADO_SMOKE_WALLPAPER"):
         await store.configure(number, mode="desktop")
         if window.settings.pinned or window.settings.mode != "desktop":
@@ -84,6 +134,8 @@ async def _desktop(shell, *, keep_wallpaper: bool = False) -> dict:
                 raise RuntimeError("Switching models stopped an existing wallpaper")
         if not shown["frames"] or window.settings.scale != 0.8 or window.settings.opacity != 0.9:
             raise RuntimeError("The wallpaper did not play or resize")
+        if not earlier and os.environ.get("FUWAMADO_SMOKE_RESIDENT"):
+            shown["resident"] = await _background(shell, window.player)
         if keep_wallpaper:
             return shown
         await store.configure(number, visible=False)

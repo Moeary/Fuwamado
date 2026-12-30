@@ -14,7 +14,7 @@ from ...core.runtimes import demo_model
 from ...live2d import EditorLive2D
 from ...paths import app_data_dir, temp_dir
 from ...presentation import playback_memory
-from ...presentation.playback import look_choice, restore_range
+from ...presentation.playback import PLAY_MODES, look_choice, next_action, resolve_playlist, restore_range
 from ...spine import EditorSpine
 from ...studio import live2d_colors
 from .viewer import EFFECTS, react
@@ -42,16 +42,20 @@ class Layer:
         look = viewer.current_look() if viewer.panels or hasattr(viewer.player, "state") else ""
         data = dict(name=state.name, kind=state.kind, width=width, speed=state.speed, mirrored=state.mirrored,
                     motion=motion, look=look, effects=sorted(state.effects), clicks=viewer.reactions.profile.data(),
-                    span=state.play_range)
+                    span=state.play_range, mode=state.play_mode, playlist=[state.actions[i].key for i in state.playlist])
         if state.kind == LIVE2D:
             data.update(held=dict(viewer.held), colors=live2d_colors.data(viewer.colors))
         else:
             data.update(mixer=spine_mix.data(state.mixer), setup=bool(state.actions and motion is None))
         return cls(key, source, data)
 
-    def snapshot(self, db, pet):
+    def snapshot(self, db, pet, *, temporarily_hidden=False, temporarily_paused=False):
         identity = self.model_id or (db.model_id(self.source) if self.source and self.source != DEMO else None)
-        return identity, self.source, dict(playback=self.playback, window=asdict(pet.settings), paused=pet.player.paused)
+        window = asdict(pet.settings)
+        if temporarily_hidden:
+            window["visible"] = True
+        return identity, self.source, dict(playback=dict(self.playback), window=window,
+                                           paused=pet.player.paused and not temporarily_paused)
 
 
 def prepare(path: str, raw: dict, model=None):
@@ -63,6 +67,9 @@ def prepare(path: str, raw: dict, model=None):
         raise FileNotFoundError(path)
     window = PetSettings(**raw["window"])
     data = raw["playback"]
+    width = data.get("width", 480)
+    if type(width) is not int or not 1 <= width <= 800:
+        raise ValueError("Invalid model width")
     if not isinstance(data.get("name"), str) or not data["name"].strip():
         raise ValueError("Invalid desktop model name")
     model = model or load_model(entry)
@@ -122,8 +129,58 @@ def after_first_frame(player, data, model):
     actions = tuple(player.actions)
     if data.get("mixer"):
         player.set_mixer(spine_mix.restore(data["mixer"], {a.motion for a in actions}, model.family or ""))
-    if span := restore_range(data.get("span"), player.duration or 0.):
-        player.set_play_window(span, loop=True)
+
+
+def current_action(data, actions):
+    motion = data.get("motion")
+    if isinstance(motion, list):
+        motion = tuple(motion)
+    return next((a for a in actions if a.motion == motion), None)
+
+
+def set_transport(player, data, *, reset=False):
+    """Apply the same clock bounds on first placement, quick placement and restore.
+
+    The renderer runs a loop internally. For a one-shot or queue it emits a completion
+    at the marked end so we can advance without guessing based on wall time.
+    """
+    actions = tuple(player.actions)
+    if data.get("mode") not in PLAY_MODES:
+        data["mode"] = "repeat"
+    action = current_action(data, actions)
+    duration = (action.duration or player.duration) if action else None
+    span = restore_range(data.get("span"), duration or 0.)
+    repeat = data["mode"] == "repeat"
+    data["span"] = span
+    bounds = span or ((0., duration) if not repeat and duration else None)
+    player.set_play_window(bounds, loop=repeat)
+    if reset and span:
+        player.seek(span[0])
+
+
+def play_motion(player, data, index):
+    action = next((a for a in player.actions if a.index == index), None)
+    if action is None:
+        return
+    if action != current_action(data, player.actions):
+        data["span"] = None
+    player.play_action(index, loop=True)
+    data.update(motion=action.motion, setup=False)
+    set_transport(player, data, reset=True)
+
+
+def advance(player, data, *, event=None):
+    actions = tuple(player.actions)
+    current = current_action(data, actions)
+    mode = data.get("mode", "repeat")
+    if event is not None:
+        motion = tuple(event.get("motion") or ()) if data["kind"] == LIVE2D else event.get("animation")
+        if not current or current.motion != motion or mode not in ("sequence", "shuffle"):
+            return
+    index = next_action(actions, resolve_playlist(data.get("playlist"), actions),
+                        current.index if current else None, mode, automatic=event is not None)
+    if index is not None:
+        play_motion(player, data, index)
 
 
 def for_card(db, entry, mode):
@@ -145,6 +202,7 @@ def for_card(db, entry, mode):
             if remembered.action is not None:
                 data["motion"] = actions[remembered.action].motion
             data.update(speed=remembered.speed, mirrored=remembered.mirrored, look=remembered.look,
-                        span=remembered.span, mixer=spine_mix.data(remembered.mixer))
+                        span=remembered.span, mixer=spine_mix.data(remembered.mixer),
+                        mode=remembered.mode, playlist=[actions[i].key for i in remembered.playlist])
     raw = dict(playback=data, window={"mode": mode}, paused=False)
     return raw, prepare(entry.path, raw, model)

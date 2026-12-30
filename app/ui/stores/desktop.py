@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import sys
 import uuid
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -22,6 +23,7 @@ from ...core.models import IMAGE, LIVE2D
 from ...core.reactions import Dispatcher
 from ...i18n import tr
 from ...presentation.desktop_map import Box
+from ...presentation.playback import PLAY_MODES, resolve_playlist
 from ..services.desktop import displays, workarea
 from ..services.pictures import export_preview
 from . import desktop_layout
@@ -56,20 +58,30 @@ class Pet:
     speed: float = 1.
     actions: tuple[tuple[int, str], ...] = ()
     motion: int | None = None
+    play_mode: str = "repeat"
+    playlist: tuple[int, ...] = ()
 
     @classmethod
     def read(cls, number: int, name: str, window: anim.DesktopPet, layer: Layer) -> Pet:
         settings = window.settings
         frame = Box(settings.x, settings.y, *window.size) if settings.x is not None and settings.y is not None else None
         actions = tuple(getattr(window.player, "actions", ()))
-        motion = layer.playback.get("motion")
-        if isinstance(motion, list):
-            motion = tuple(motion)
-        current = next((a.index for a in actions if a.motion == motion), None)
+        current = desktop_layout.current_action(layer.playback, actions)
         return cls(number, name, visible=settings.visible, paused=window.player.paused, click_through=settings.click_through,
                    opacity=settings.opacity, mode=str(settings.mode), scale=settings.scale, mirror=settings.mirror,
                    frame=frame, area=workarea(window), speed=layer.playback.get("speed", 1.),
-                   actions=tuple((a.index, a.label) for a in actions), motion=current)
+                   actions=tuple((a.index, a.label) for a in actions), motion=current.index if current else None,
+                   play_mode=layer.playback.get("mode", "repeat"),
+                   playlist=resolve_playlist(layer.playback.get("playlist"), actions))
+
+
+@dataclass
+class _Pending:
+    number: int
+    pet: anim.DesktopPet
+    layer: Layer
+    portrait: bytes | None
+    changes: dict
 
 
 @ft.observable
@@ -83,7 +95,15 @@ class DesktopState:
     layout_name: str = ""
     layouts: tuple[tuple[str, int], ...] = ()
     incomplete: bool = False
+    all_hidden: bool = False
+    all_paused: bool = False
+    fullscreen: bool = False
+    on_battery: bool = False
     screens: tuple[Box, ...] = ()
+
+    @property
+    def suspended(self):
+        return self.all_paused or self.fullscreen
 
 
 def _figure(image) -> tuple[int, int, int, int] | None:
@@ -113,6 +133,9 @@ class DesktopStore:
         self.portraits: dict[int, bytes] = {}
         self._last = 0
         self._closing = False
+        self._visibility = asyncio.Lock()
+        self._hidden: set[int] = set()
+        self._paused: set[int] = set()
         self._switch_prompt: asyncio.Task[bool] | None = None
         self._opened = asyncio.Event()
         self._opened.set()
@@ -171,17 +194,12 @@ class DesktopStore:
             viewer.dress(copy)
             copy.set_view(MEASURE_ZOOM)
             pet = await summon(copy, mode=mode, page=self.shell.page, opacity=UNSEEN, on_close=lambda p: self._closed(number, p, files))
+            self._bind_playback(number, pet, layer)
             portrait = await self._fit(copy)
-            await pet.configure(opacity=1.0, **self._placement(pet))
+            await self._reveal(number, pet, dict(visible=True, opacity=1.0, **self._placement(pet)))
             if self._closing or pet.closed:
                 return
-            card = Pet.read(number, name, pet, layer)
-            self._windows[number] = pet
-            self._layers[number] = layer
-            if portrait:
-                self.portraits[number] = portrait
-            state.selected = number
-            state.pets = (*state.pets, card)
+            self._register(_Pending(number, pet, layer, portrait, {}), Pet.read(number, name, pet, layer))
             placed = True
         except Exception as exc:
             _log.warning("Could not put a model on the desktop: %s", exc, exc_info=True)
@@ -246,11 +264,17 @@ class DesktopStore:
         return None
 
     def _closed(self, number: int, pet, files: Path | None) -> None:
+        self._paused.discard(number)
+        self._hidden.discard(number)
+        if not self._hidden and not self.state.opening:
+            self.state.all_hidden = False
         self._windows.pop(number, None)
         self._layers.pop(number, None)
         self.portraits.pop(number, None)
         gone = next((p for p in self.state.pets if p.number == number), None)
         self.state.pets = tuple(p for p in self.state.pets if p.number != number)
+        if not self.state.pets and not self.state.opening:
+            self.state.all_paused = self.state.all_hidden = False
         if number == self.state.selected:
             self.state.selected = self.state.pets[-1].number if self.state.pets else 0
         if files is not None:
@@ -261,13 +285,16 @@ class DesktopStore:
 
     # ── the saved layout ─────────────────────────────────────────────────────
 
-    async def start(self) -> None:
+    async def start(self, *, wait=False) -> None:
         if edition.remote() or not self.shell.library.library:
             return
         self.state.automatic = app_config.get("restore_desktop")
         await self._read_layouts()
-        if self.state.automatic and self.state.saved:
-            self.shell.page.run_task(self.restore_layout)
+        if self.state.automatic and self.state.saved and not self.shell.resident.state.other_manager:
+            if wait:
+                await self.restore_layout()
+            else:
+                self.shell.page.run_task(self.restore_layout)
 
     async def _read_layouts(self):
         name, layouts = await asyncio.to_thread(self.shell.library.library.layouts)
@@ -277,6 +304,15 @@ class DesktopStore:
     def automatic(self, value: bool) -> None:
         self.state.automatic = value
         app_config.set("restore_desktop", value)
+
+    def use_copies(self, moves) -> None:
+        """The next save of an already playing layout must keep a confirmed migration."""
+        for n, layer in self._layers.items():
+            for move in moves:
+                if ((layer.model_id and layer.model_id == move.old_id)
+                        or (layer.source and Path(layer.source) == move.original)):
+                    self._layers[n] = replace(layer, model_id=move.new_id, source=str(move.copy))
+                    break
 
     async def save_as(self):
         from ..services.dialogs import prompt_text
@@ -316,7 +352,8 @@ class DesktopStore:
         if not self._windows or self._closing or state.opening:
             return
         try:
-            rows = [self._layers[n].snapshot(db, pet) for n, pet in self._windows.items()]
+            rows = [self._layers[n].snapshot(db, pet, temporarily_hidden=n in self._hidden,
+                                             temporarily_paused=n in self._paused) for n, pet in self._windows.items()]
             await asyncio.to_thread(db.save_desktop, rows, new_name or state.layout_name, create=new_name is not None)
             await self._read_layouts()
         except Exception as exc:
@@ -341,7 +378,58 @@ class DesktopStore:
             except Exception as exc:
                 self.shell.failed(tr("Could not clear this layout", "无法清除布局", "配置を削除できません"), exc)
 
-    async def _restore_one(self, path, raw, *, prepared=None, quick=False):
+    def _bind_playback(self, number, pet, layer):
+        player, data = pet.player, layer.playback
+        if not getattr(player, "actions", ()):
+            return
+
+        def complete(event):
+            if self._closing or pet.closed or event.control is not player:
+                return
+            if self.state.suspended and self._windows.get(number) is pet and number not in self._paused:
+                return
+            try:
+                desktop_layout.advance(player, data, event=event.data)
+                if self.state.suspended and self._windows.get(number) is pet:
+                    self._power(number, pet)
+            except Exception as exc:
+                self.shell.failed(tr("Could not advance playback", "无法播放下一动作", "次の動作を再生できません"), exc)
+            if self._windows.get(number) is pet:
+                self._refresh_card(number)
+
+        player.subscribe("complete", complete)
+        desktop_layout.set_transport(player, data, reset=True)
+
+    def _refresh_card(self, number):
+        if number in self._windows:
+            self.state.pets = tuple(Pet.read(number, p.name, self._windows[number], self._layers[number])
+                                    if p.number == number else p for p in self.state.pets)
+
+    def _register(self, item: _Pending, card: Pet):
+        n = item.number
+        self._layers[n] = item.layer
+        self._windows[n] = item.pet
+        if item.portrait:
+            self.portraits[n] = item.portrait
+        self.state.selected = n
+        self.state.pets = (*self.state.pets, card)
+        self._sync_menu(item.pet)
+        self._power(n, item.pet)
+        self._refresh_card(n)
+
+    def _sync_menu(self, pet):
+        if sys.platform == "darwin" and pet.settings.mode == "wallpaper" and self.shell.resident.state.status.tray:
+            from ..services.wallpaper import manage_menu
+
+            manage_menu(True)
+
+    async def _reveal(self, number, pet, changes):
+        hidden = self.state.all_hidden and changes.get("visible", True)
+        await pet.configure(**(dict(changes, visible=False) if hidden else changes))
+        if hidden and not pet.closed:
+            self._hidden.add(number)
+
+    async def _restore_one(self, path, raw, *, prepared=None, quick=False, pending=None):
         from flet_anim.pet import summon
 
         settings, model, palette = prepared or await asyncio.to_thread(desktop_layout.prepare, path, raw)
@@ -363,27 +451,66 @@ class DesktopStore:
         visible, opacity = opts.pop("visible"), opts.pop("opacity")
         pet = await summon(player, **opts, page=self.shell.page, opacity=UNSEEN,
                            on_close=lambda p: self._closed(number, p, None))
+        kept = False
         try:
+            layer = Layer(self.shell.library.library.model_id(path), path, playback)
             desktop_layout.after_first_frame(player, playback, model)
+            self._bind_playback(number, pet, layer)
             portrait = await self._fit(player)
             if raw.get("paused"):
                 pet.pause()
-            await pet.configure(visible=visible, opacity=opacity, **(self._placement(pet) if quick else {}))
             if self._closing or pet.closed:
                 return
-            key = self.shell.library.library.model_id(path)
-            layer = Layer(key, path, playback)
-            card = Pet.read(number, playback["name"], pet, layer)
-            self._layers[number] = layer
-            self._windows[number] = pet
-            if portrait:
-                self.portraits[number] = portrait
-            self.state.selected = number
-            self.state.pets = (*self.state.pets, card)
+            changes = dict(visible=visible, opacity=opacity, **(self._placement(pet) if quick else {}))
+            item = _Pending(number, pet, layer, portrait, changes)
+            if pending is not None:
+                await pet.configure(visible=False)
+                pending.append(item)
+            else:
+                await self._reveal(number, pet, changes)
+                if self._closing or pet.closed:
+                    return
+                self._register(item, Pet.read(number, playback["name"], pet, layer))
+            kept = True
             return number
         finally:
-            if number not in self._windows:
+            if not kept:
                 await self._close_windows([pet])
+
+    async def _switch(self, db, chosen, layers, prepared):
+        """Keep even unsaved and temporary windows alive until every replacement rendered and mapped."""
+        pending: list[_Pending] = []
+        old = tuple(self._windows.values())
+        previous = self.state.layout_name
+        selected = False
+        try:
+            for i, (path, raw) in enumerate(layers):
+                if not await self._restore_one(path, raw, prepared=prepared[i], pending=pending):
+                    if self._closing:
+                        return
+                    raise RuntimeError("A desktop window closed while loading")
+            for item in pending:
+                if self._closing:
+                    return
+                await self._reveal(item.number, item.pet, item.changes)
+            cards = [Pet.read(item.number, item.layer.playback["name"], item.pet, item.layer) for item in pending]
+            if chosen != previous:
+                await asyncio.to_thread(db.select_desktop, chosen)
+                selected = True
+            if self._closing or any(item.pet.closed for item in pending):
+                raise RuntimeError("A desktop window closed while switching layouts")
+            for item, card in zip(pending, cards, strict=True):
+                self._register(item, card)
+            pending.clear()
+            self.state.layout_name = chosen
+            self.state.saved = len(cards)
+            self.state.incomplete = False
+            await self._close_windows(old)
+        finally:
+            if pending:
+                await self._close_windows([item.pet for item in pending])
+                if selected and previous in dict(self.state.layouts):
+                    await asyncio.to_thread(db.select_desktop, previous)
 
     async def restore_layout(self, name=None) -> None:
         """Automatic restores require an empty desktop. Explicit switches preflight before closing anything."""
@@ -427,9 +554,8 @@ class DesktopStore:
                     raise
                 finally:
                     self._switch_prompt = None
-                await self.dismiss()
-                if state.pets:
-                    return
+                await self._switch(db, chosen, layers, prepared)
+                return
             for i, (path, raw) in enumerate(layers[:MOST]):
                 if self._closing:
                     return
@@ -452,6 +578,7 @@ class DesktopStore:
             self.shell.failed(tr("Could not load this layout", "无法载入布局", "配置を読み込めません"), exc)
         finally:
             state.opening = False
+            state.all_hidden = bool(self._hidden)
             self._opened.set()
 
     async def place_entry(self, entry, mode="wallpaper") -> None:
@@ -480,6 +607,54 @@ class DesktopStore:
 
     # ── the pets that are there ──────────────────────────────────────────────
 
+    def _power(self, number, pet):
+        """Temporary holds compose. Never resume a window the user paused individually."""
+        fps = app_config.get("render_fps")
+        target = min(fps, 15) if self.state.on_battery else fps
+        if getattr(pet.player, "fps", None) != target:
+            pet.player.fps = target
+        if self.state.suspended:
+            if not pet.player.paused:
+                self._paused.add(number)
+                pet.pause()
+        elif number in self._paused:
+            self._paused.remove(number)
+            pet.play()
+
+    def power(self, *, fullscreen: bool, on_battery: bool):
+        self.state.fullscreen, self.state.on_battery = fullscreen, on_battery
+        for n, pet in self._windows.items():
+            self._power(n, pet)
+            self._refresh_card(n)
+
+    def pause_all(self):
+        if self._windows:
+            self.state.all_paused = not self.state.all_paused
+            self.power(fullscreen=self.state.fullscreen, on_battery=self.state.on_battery)
+
+    async def hide_all(self):
+        """Restore only windows hidden by the global shortcut, including after a failed show."""
+        async with self._visibility:
+            if self._closing or self.state.opening or not self._windows:
+                return
+            hide = not self.state.all_hidden
+            failed = None
+            for n, pet in tuple(self._windows.items()):
+                if pet.closed or (not pet.settings.visible if hide else n not in self._hidden):
+                    continue
+                try:
+                    await pet.configure(visible=not hide)
+                    if hide and not pet.closed:
+                        self._hidden.add(n)
+                    else:
+                        self._hidden.discard(n)
+                except Exception as exc:
+                    failed = exc
+            self.state.all_hidden = bool(self._hidden)
+            self.refresh()
+            if failed:
+                self.shell.failed(tr("Could not change visibility", "无法更改可见性", "表示を変更できません"), failed)
+
     def refresh(self) -> None:
         """The user may also move and resize the native windows directly."""
         screens = displays()
@@ -501,12 +676,16 @@ class DesktopStore:
         """Apply window options. A layer change may also change interaction rules."""
         if (pet := self._windows.get(number)) is None:
             return
+        if "visible" in changes and self.state.all_hidden:
+            return
         try:
             if "mode" in changes:
                 if changes["mode"] not in MODES:
                     raise ValueError(f"Unsupported desktop mode: {changes['mode']}")
                 changes["topmost"] = None
             await pet.configure(**changes)
+            if "mode" in changes:
+                self._sync_menu(pet)
         except Exception as exc:
             self.shell.failed(tr("Could not change the window", "无法调整浮窗", "ウィンドウを変更できません"), exc)
         finally:
@@ -520,23 +699,30 @@ class DesktopStore:
                 await self.configure(number, x=x + dx, y=y + dy)
 
     def toggle_play(self, number: int) -> None:
-        if (pet := self._windows.get(number)) is not None:
+        if not self.state.suspended and (pet := self._windows.get(number)) is not None:
             pet.play() if pet.player.paused else pet.pause()
             self.refresh()
 
-    def playback(self, number: int, *, speed: float | None = None, motion: int | None = None) -> None:
+    def playback(self, number: int, *, speed: float | None = None, motion: int | None = None,
+                 mode: str | None = None, advance=False, toggle: int | None = None) -> None:
         """Update this independent player and its next snapshot without touching the stage."""
         if (pet := self._windows.get(number)) is None:
             return
         data = self._layers[number].playback
         try:
-            if motion is not None:
-                action = next((a for a in pet.player.actions if a.index == motion), None)
-                if action is None:
-                    return
-                pet.player.play_action(action.index, loop=True)
-                pet.player.set_play_window(None, loop=True)
-                data.update(motion=action.motion, span=None, setup=False)
+            if mode in PLAY_MODES:
+                data["mode"] = mode
+                desktop_layout.set_transport(pet.player, data)
+            if toggle is not None:
+                actions = tuple(pet.player.actions)
+                order = resolve_playlist(data.get("playlist"), actions)
+                queue = [i for i in order if i != toggle] if toggle in order else [*order, toggle]
+                data["playlist"] = [actions[i].key for i in queue if 0 <= i < len(actions)]
+            if motion is not None and not self.state.suspended:
+                desktop_layout.play_motion(pet.player, data, motion)
+            if advance and not self.state.suspended:
+                desktop_layout.advance(pet.player, data)
+            self._power(number, pet)
             if speed is not None and .1 <= speed <= 4:
                 pet.player.speed = speed
                 data["speed"] = speed

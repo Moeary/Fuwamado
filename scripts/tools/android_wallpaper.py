@@ -65,6 +65,70 @@ def payload(archive: zipfile.ZipFile) -> dict[str, bytes]:
     return files
 
 
+def _edit(path: Path, changes: dict[str, str]) -> None:
+    """Fail closed if an integration point changes in a future upstream build."""
+    text = path.read_text(encoding="utf-8")
+    for before, after in changes.items():
+        if text.count(before) != 1:
+            raise SystemExit(f"Expected one {before!r} in {path.name}")
+        text = text.replace(before, after)
+    path.write_text(text, encoding="utf-8")
+
+
+def _integrate(work: Path) -> None:
+    """Only modify the verified staging copy. Keep model validation and surface ownership upstream."""
+    src = work / "src/dev/fletanim/wallpaper"
+    _edit(src / "MainActivity.java", {
+        "public final class MainActivity": "public class MainActivity",
+        "private Playback player;": "protected Playback player;",
+        "private void select(": "protected void select(",
+        "private void ready(": "protected void ready(",
+    })
+    overlay = Path(__file__).resolve().parents[2] / "android/wallpaper"
+    _edit(src / "ModelArchive.java", {
+        "private final ZipFile zip;": "private final ZipFile zip;\n    MotionCatalog motions;",
+        "private static String safeName(": "static String safeName(",
+        'idleMotion(root, files.optJSONObject("Motions"))':
+            'idleMotion(root, motions.live(zip, name, root, files.optJSONObject("Motions")))',
+        "skeleton = doc.toString().getBytes(UTF_8);":
+            "motions.spine(zip.getEntry(name), doc);\n            skeleton = doc.toString().getBytes(UTF_8);",
+    })
+    hooks = (overlay / "PlaybackControls.java.inc").read_text(encoding="utf-8")
+    _edit(src / "Playback.java", {
+        "    int zoom()": hooks + "\n    int zoom()",
+        "listener = callback;": "listener = callback;\n        options = PlaybackOptions.load(app);",
+        "if (listener == null) loadLayout();": """if (listener == null) {
+            loadLayout();
+            options = PlaybackOptions.load(app);
+        }""",
+        "GL.postDelayed(persist, 100);": "GL.postDelayed(persist, 100);\n        if (options.paused) GL.post(this::refreshFrame);",
+        "String label;": "String label;\n                MotionCatalog choices = new MotionCatalog(options.motion);",
+        "label = archive.load(": "archive.motions = choices;\n                    label = archive.load(",
+        "report(label, error);": "motions = choices;\n                report(label, error);",
+        # A rejected motion must go straight back to the previous choice, never flash the sample.
+        "if (file != null && file == pending) discard();":
+            "if (tryingMotion) return;\n                if (file != null && file == pending) discard();",
+        "GL.postDelayed(draw, 42);": "if (!options.paused) GL.postDelayed(draw, options.delay(app));",
+        "SystemClock.uptimeMillis() + 42;": "SystemClock.uptimeMillis() + options.delay(app);",
+        "GL.postAtTime(draw, next);": "if (!options.paused) GL.postAtTime(draw, next);",
+        "Native.draw(dt,": "Native.draw(dt * (options.speed / 100f),",
+        'Log.i(TAG, "Playing " + width + "x" + height);': (
+            'Log.i(TAG, "Playing " + width + "x" + height + " speed=" + options.speed'
+            ' + " interval=" + options.delay(app) + " paused=" + options.paused + " motion=" + choices.selected());'
+        ),
+    })
+    anchor = '<Button android:id="@+id/apply"'
+    _edit(work / "res/layout/controls.xml", {
+        anchor: """<Button android:id="@+id/play_options" android:layout_width="match_parent"
+        android:layout_height="52dp" android:text="@string/play_options" style="@style/Action" />
+    """ + anchor,
+    })
+    for name in ("PreviewActivity.java", "PlaybackOptions.java", "MotionCatalog.java"):
+        shutil.copyfile(overlay / name, src / name)
+    shutil.copytree(overlay / "res", work / "res", dirs_exist_ok=True)
+    shutil.copyfile(overlay / "strings-ja.xml", work / "res/values-ja/strings.xml")
+
+
 def prepare(root: Path, work: Path, apksigner: Path) -> dict[str, bytes]:
     apk = root / "dist" / f"FletAnim-Wallpaper-{VERSION}-universal-debug.apk"
     checksum = apk.with_suffix(".apk.sha256")
@@ -90,16 +154,5 @@ def prepare(root: Path, work: Path, apksigner: Path) -> dict[str, bytes]:
     if digest.hexdigest() != SOURCES:
         raise SystemExit(f"Use the matching flet-anim v{VERSION} Android sources.")
 
-    # Expose only the two hooks needed by PreviewActivity in our staging
-    # copy. The pinned upstream player still handles validation and rollback.
-    activity = work / "src/dev/fletanim/wallpaper/MainActivity.java"
-    java = activity.read_text(encoding="utf-8")
-    java = java.replace("public final class MainActivity", "public class MainActivity")
-    for method in ("select", "ready"):
-        java = java.replace(f"private void {method}(", f"protected void {method}(")
-    activity.write_text(java, encoding="utf-8")
-    overlay = Path(__file__).resolve().parents[2] / "android/wallpaper"
-    shutil.copyfile(overlay / "PreviewActivity.java", activity.with_name("PreviewActivity.java"))
-    (work / "res/values-ja").mkdir()
-    shutil.copyfile(overlay / "strings-ja.xml", work / "res/values-ja/strings.xml")
+    _integrate(work)
     return files

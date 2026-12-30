@@ -1,11 +1,12 @@
 """Models on the desktop, with the window replaced: what is asked of it, and what is left when it goes."""
 import asyncio
+import signal
 import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from isolation import isolate
 
@@ -17,12 +18,15 @@ from pages import PageCase, walk
 from PIL import Image
 
 from app.bootstrap import temp_dir
+from app.config import app_config
+from app.core.library import Library
 from app.core.runtimes import demo_model
 from app.i18n import tr
 from app.ui import routes
 from app.ui.components.desktop_dialog import show_desktop
 from app.ui.services import own_client, wallpaper
 from app.ui.stores.desktop import MEASURE_ZOOM, DesktopStore, _figure, _framing
+from app.ui.stores.desktop_layout import Layer
 from app.ui.stores.viewer import READY
 
 
@@ -88,6 +92,31 @@ async def summon(player, **settings):
 
 
 class FramingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_real_queue_and_marked_end_with_a_headless_window(self):
+        from app.spine import EditorSpine
+
+        model = demo_model()
+        if model is None or not anim.available("spine", family="4.2"):
+            self.skipTest("Lumi and Spine 4.2 required")
+        player = EditorSpine(model, animation="idle", width=120, height=128, pixel_ratio=1, speed=2.)
+        queue = dict(kind="spine", motion="idle", playlist=["idle", "wave"], mode="sequence", span=[.1, .4])
+        output = SimpleNamespace(loop=asyncio.get_running_loop(), showing=asyncio.Event(),
+                                 present=AsyncMock(), playback_ended=lambda _error: None)
+        output.showing.set()
+        player._attach_output(output)
+        try:
+            await player.flush(timeout=15)
+            store = DesktopStore(None)
+            store._bind_playback(1, SimpleNamespace(player=player, closed=False), Layer(None, "@lumi", queue))
+            async with asyncio.timeout(10):
+                while queue["motion"] != "wave":
+                    await asyncio.sleep(.01)
+            self.assertIsNone(queue["span"])
+            self.assertFalse(player.paused)
+        finally:
+            player._detach_output(output)
+            await player.wait_closed()
+
     def test_motion_stays_inside_the_frame(self):
         # Lumi's first idle pose and the union of a whole idle/wave cycle at the measurement scale.
         width, height = 665, 480
@@ -125,6 +154,144 @@ class DesktopTest(PageCase):
         self.store, viewer = self.shell.desktop, self.shell.viewer
         viewer.player = Player()
         viewer.state.name, viewer.state.kind, viewer.state.path, viewer.state.phase = "hero", "live2d", "/models/hero.model3.json", READY
+
+    async def test_group_controls_compose_with_power_and_do_not_corrupt_saved_intent(self):
+        store = self.store
+        db = Library(":memory:")
+        self.addCleanup(db.close)
+        self.shell.library.library = db
+        first, second = await store.put(), await store.put("wallpaper")
+        one, two = store._windows.values()
+        store.toggle_play(first)
+        await store.configure(second, visible=False)
+        store.power(fullscreen=True, on_battery=True)
+        self.assertTrue(one.player.paused and two.player.paused)
+        self.assertEqual((one.player.fps, two.player.fps), (15, 15))
+        store.pause_all()
+        store.power(fullscreen=False, on_battery=False)
+        self.assertTrue(one.player.paused and two.player.paused)
+        self.assertEqual(two.player.fps, app_config.get("render_fps"))
+        await store.hide_all()
+        self.assertFalse(one.settings.visible or two.settings.visible)
+        await store.save_layout("Mixed")
+        first_saved, second_saved = (row for _, row in db.desktop("Mixed"))
+        self.assertTrue(first_saved["window"]["visible"] and first_saved["paused"])
+        self.assertFalse(second_saved["window"]["visible"] or second_saved["paused"])
+        await store.hide_all()
+        store.pause_all()
+        self.assertTrue(one.settings.visible and one.player.paused)
+        self.assertFalse(two.settings.visible or two.player.paused)
+        await store.dismiss()
+
+    async def test_hide_retries_failures_and_handles_new_and_closed_windows(self):
+        store = self.store
+        first = await store.put()
+        await store.hide_all()
+        second = await store.put()
+        self.assertTrue(store.state.all_hidden)
+        self.assertFalse(any(p.visible for p in store.state.pets))
+        with (patch.object(store._windows[second], "configure", side_effect=OSError("busy")),
+              patch.object(self.shell, "failed") as failed):
+            await store.hide_all()
+            failed.assert_called_once()
+        self.assertTrue(store.state.all_hidden)
+        self.assertEqual(store._hidden, {second})
+        self.assertTrue(store._windows[first].settings.visible)
+        await store.hide_all()
+        self.assertTrue(all(p.visible for p in store.state.pets))
+        await store.configure(first, visible=False)
+        await store.hide_all()
+        await store.dismiss(second)
+        self.assertFalse(store.state.all_hidden)
+        await store.configure(first, visible=True)
+        self.assertTrue(store._windows[first].settings.visible)
+        await store.dismiss()
+
+    async def test_new_windows_join_an_existing_hold_and_hidden_group(self):
+        store = self.store
+        await store.put()
+        await store.hide_all()
+        store.pause_all()
+        store.power(fullscreen=True, on_battery=True)
+        second = await store.put("wallpaper")
+        added = store._windows[second]
+        self.assertTrue(added.player.paused)
+        self.assertFalse(added.settings.visible)
+        self.assertEqual(added.player.fps, 15)
+        store.pause_all()
+        self.assertTrue(added.player.paused)
+        store.power(fullscreen=False, on_battery=True)
+        self.assertFalse(added.player.paused)
+        await store.dismiss()
+        self.assertFalse(store.state.all_paused or store.state.all_hidden)
+
+    async def test_put_binds_window_and_keeps_an_independent_playlist(self):
+        viewer = self.shell.viewer
+        actions = tuple(SimpleNamespace(index=i, motion=("Idle", i), key=key, label=key, duration=2.)
+                        for i, key in enumerate(("a", "b", "c")))
+        state = viewer.state
+        state.actions, state.action, state.play_range = actions, 0, (.2, .6)
+        state.play_mode, state.playlist = "sequence", (0, 2)
+        calls = []
+        player = Player(width=300, height=480)
+        player.actions, player.duration = actions, 2.
+        player.set_play_window = lambda span, loop: calls.append((span, loop))
+        player.seek = lambda t: calls.append(t)
+        player.play_action = lambda i, loop: calls.append(actions[i].key)
+        player.subscribe = lambda _event, cb: setattr(player, "complete", cb)
+        with patch.object(viewer.player, "clone", return_value=player):
+            number = await self.store.put("wallpaper")
+        self.assertEqual(calls, [((.2, .6), False), .2])
+        self.assertEqual(self.store.state.pets[0].playlist, (0, 2))
+        player.complete(SimpleNamespace(control=player, data={"motion": ["Idle", 0]}))
+        self.assertEqual(calls[2:], ["c", ((0., 2.), False)])
+        self.assertEqual(self.store.state.pets[0].motion, 2)
+        player.complete(SimpleNamespace(control=player, data={"motion": ["Idle", 0]}))
+        self.assertEqual(len(calls), 4)  # a stale completion must not skip another motion
+        self.store.playback(number, toggle=1, mode="shuffle")
+        self.assertEqual(self.store.state.pets[0].playlist, (0, 2, 1))
+        self.assertEqual((state.play_mode, state.playlist, state.action), ("sequence", (0, 2), 0))
+        self.store.playback(number, mode="repeat")
+        self.assertEqual(calls[-1], (None, True))
+        await self.store.dismiss()
+
+    async def test_replacement_is_all_or_nothing_even_after_preflight(self):
+        store = self.store
+        await store.put()
+        original = dict(store._windows)
+        db = Library(":memory:")
+        self.addCleanup(db.close)
+        db.save_desktop([(None, "@lumi", {"playback": {"name": "new"}, "window": {}})] * 2, "Pair", create=True)
+        db.save_desktop([(None, "@lumi", {})])
+        self.shell.library.library = db
+        await store._read_layouts()
+        windows = []
+
+        async def launch(player, on_close, page, **opts):
+            if len(windows) == 1:
+                raise OSError("backend unavailable after preflight")
+            for k in ("x", "y"):
+                opts.pop(k)
+            window = Window(player, on_close, page, **opts)
+            windows.append(window)
+            return window
+
+        with (patch("app.ui.services.dialogs.confirm", return_value=True),
+              patch("app.ui.stores.desktop_layout.prepare", return_value=(PetSettings(), None, None)),
+              patch("app.ui.stores.desktop_layout.make_player", side_effect=lambda *_: Player(width=240, height=480)),
+              patch("app.ui.stores.desktop_layout.after_first_frame"), patch("flet_anim.pet.summon", launch),
+              patch.object(self.shell, "failed") as failed):
+            await store.restore_layout("Pair")
+            failed.assert_called_once()
+            self.assertEqual(store._windows, original)
+            self.assertTrue(windows[0].closed)
+            self.assertEqual(db.layouts()[0], "")
+            self.assertFalse(store.state.incomplete)
+            windows.append(None)
+            await store.restore_layout("Pair")
+        self.assertTrue(all(w.closed for w in original.values()))
+        self.assertEqual((db.layouts()[0], len(store.state.pets)), ("Pair", 2))
+        await store.dismiss()
 
     async def test_put_change_dismiss(self):
         store = self.store
@@ -334,6 +501,97 @@ class MacWindowTest(unittest.IsolatedAsyncioTestCase):
 
 
 class LinuxWindowTest(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def client():
+        return SimpleNamespace(open=AsyncMock(side_effect=lambda settings: settings),
+                               apply=AsyncMock(side_effect=lambda settings: settings),
+                               draw=AsyncMock(), close=AsyncMock(), exit_code=None)
+
+    async def test_hidden_linux_pet_releases_gtk_and_replays_paused_frame(self):
+        shown = PetSettings(mode="floating", x=64, y=125)
+        hidden = replace(shown, visible=False)
+        resized = replace(shown, scale=.75)
+        for factory in (wallpaper._surface, wallpaper._packaged_surface):
+            notify = Mock()
+            first, next_window = self.client(), self.client()
+            with (self.subTest(factory=factory), patch.object(sys, "platform", "linux"),
+                  patch.object(wallpaper, "_LinuxWindow", side_effect=[first, next_window]) as make):
+                pet = factory("auto", (320, 400), notify)
+                await pet.open(hidden)
+                await pet.draw(b"initial")
+                make.assert_not_called()
+                await pet.apply(shown)
+                first.draw.assert_awaited_once_with(b"initial")
+                old_event = make.call_args.args[1]
+                await pet.apply(resized)
+                first.apply.assert_awaited_once_with(resized)
+                await pet.draw(b"paused")
+                await pet.apply(hidden)
+                await pet.apply(hidden)
+                first.close.assert_awaited_once()
+                self.assertIsNone(pet.client)
+                await pet.apply(resized)
+                next_window.open.assert_awaited_once_with(resized)
+                next_window.draw.assert_awaited_once_with(b"paused")
+                old_event("exit", -signal.SIGTERM, 0)
+                notify.assert_not_called()
+                make.call_args.args[1]("pause", 0, 0)
+                notify.assert_called_once_with("pause", 0, 0)
+                await pet.close()
+                next_window.close.assert_awaited_once()
+                self.assertIsNone(pet.last)
+
+    async def test_failed_linux_show_can_be_retried_without_losing_the_pose(self):
+        broken, working = self.client(), self.client()
+        broken.draw.side_effect = RuntimeError("frame unavailable")
+        with (patch.object(sys, "platform", "linux"),
+              patch.object(wallpaper, "_LinuxWindow", side_effect=[broken, working])):
+            pet = wallpaper._surface("flet", (320, 400), Mock())
+            await pet.open(PetSettings(visible=False))
+            await pet.draw(b"held")
+            with self.assertRaisesRegex(RuntimeError, "frame unavailable"):
+                await pet.apply(PetSettings())
+            broken.close.assert_awaited_once()
+            self.assertIsNone(pet.client)
+            await pet.apply(PetSettings())
+            working.draw.assert_awaited_once_with(b"held")
+            await pet.close()
+
+    async def test_only_the_requested_linux_client_exit_is_expected(self):
+        for code, active, wanted in ((-signal.SIGTERM, True, 0), (-signal.SIGTERM, False, -signal.SIGTERM),
+                                     (-11, True, -11), (0, False, 0)):
+            with self.subTest(code=code, active=active), patch.object(sys, "platform", "linux"):
+                window = wallpaper._LinuxWindow((320, 400), lambda *_: None)
+                child = window._process = SimpleNamespace(returncode=None if active else code)
+                child.terminate = Mock(side_effect=lambda p=child, c=code: setattr(p, "returncode", c))
+                child.wait = AsyncMock(return_value=code)
+                window._ready.set_result(None)
+                window._wait = asyncio.create_task(window._wait_for_exit())
+                server = window._server = SimpleNamespace(session=object(), close=AsyncMock())
+                page = window._page = SimpleNamespace(window=SimpleNamespace(destroy=AsyncMock()))
+
+                await window.close()
+
+                self.assertEqual(child.terminate.call_count, int(active))
+                self.assertEqual(window.exit_code, wanted)
+                page.window.destroy.assert_not_awaited()
+                server.close.assert_awaited_once()
+                self.assertIsNone(window._server)
+
+    async def test_unavailable_or_slow_child_falls_back_to_normal_cleanup(self):
+        for error in (ProcessLookupError, TimeoutError):
+            with self.subTest(error=error), patch.object(sys, "platform", "linux"):
+                window = wallpaper._LinuxWindow((320, 400), lambda *_: None)
+                child = window._process = SimpleNamespace(returncode=None, wait=AsyncMock(), terminate=Mock())
+                if error is ProcessLookupError:
+                    child.terminate.side_effect = error
+                else:
+                    child.wait.side_effect = error
+                with patch.object(wallpaper.FletWindow, "close", new_callable=AsyncMock) as finish:
+                    await window.close()
+                    finish.assert_awaited_once()
+                    self.assertIsNone(window.exit_code)
+
     async def test_packaged_linux_quits_gtk_after_the_players(self):
         page = SimpleNamespace(window=SimpleNamespace(destroy=AsyncMock()))
         player = object()
@@ -376,7 +634,8 @@ class LinuxWindowTest(unittest.IsolatedAsyncioTestCase):
             for factory in (wallpaper._surface, wallpaper._packaged_surface):
                 with self.subTest(factory=factory):
                     page = SimpleNamespace(window=SimpleNamespace(shadow=False, visible=False, opacity=0))
-                    window = factory("auto", (320, 400), lambda *_: None)
+                    self.assertIsInstance(factory("auto", (320, 400), lambda *_: None), wallpaper._LinuxPet)
+                    window = wallpaper._LinuxWindow((320, 400), lambda *_: None)
                     window._set(page, PetSettings(mode="floating", x=40, y=20))
                     self.assertIsNone(page.window.shadow)
                     self.assertTrue(page.window.visible and page.window.always_on_top)

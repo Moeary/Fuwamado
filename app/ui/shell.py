@@ -38,6 +38,7 @@ from .stores.extract import ExtractStore
 from .stores.jobs import REFUSED
 from .stores.library import LibraryStore
 from .stores.phone import PhoneStore
+from .stores.resident import ResidentStore
 from .stores.scene import Scenery
 from .stores.tools import PSD, ToolsStore
 from .stores.viewer import READY, ViewerStore
@@ -71,6 +72,8 @@ class Shell:
         self.viewer = ViewerStore(self)
         self.viewing = Viewing(self)
         self.desktop = DesktopStore(self)
+        self.resident = ResidentStore(self)
+        self._quitting = False
         self.phone = PhoneStore(self)
         self.extract = ExtractStore(self)
         self.editor = EditorStore(self)
@@ -91,7 +94,10 @@ class Shell:
     async def start(self) -> None:
         await self.refresh_runtimes()
         await self.library.start()
-        await self.desktop.start()
+        at_login = await self.resident.start()
+        await self.desktop.start(wait=at_login)
+        if at_login and not self.resident.reopened and self.desktop.state.pets and not self.desktop.state.incomplete:
+            await self.resident.hide()
 
     def watch_preview(self, release):
         """Keep the offscreen renderer reachable if the window closes before a dialog unmounts."""
@@ -112,8 +118,18 @@ class Shell:
 
     async def close(self) -> None:
         """End the background work and the renderer, then the window."""
-        if not await self.editing.leave():
+        if self._quitting:
             return
+        self._quitting = True
+        approved = False
+        try:
+            approved = await self.editing.leave()
+        finally:
+            if not approved:
+                self._quitting = False
+        if not approved:
+            return
+        await self.resident.shutdown()
         await self.phone.stop(closing=True)
         await self.close_previews()
         await self.audio.close()
@@ -651,6 +667,8 @@ class Shell:
         """Frame rate or resolution; the open model starts again with it."""
         app_config.set(key, value)
         self.state.settings_revision += 1
+        if key == "render_fps":
+            self.desktop.power(fullscreen=self.desktop.state.fullscreen, on_battery=self.desktop.state.on_battery)
         if self.viewer.player is not None:
             self.page.run_task(self.viewer.reopen)
 

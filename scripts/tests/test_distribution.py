@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -28,12 +29,43 @@ with mock.patch.object(sys, "path", [str(ROOT / "scripts/tools"), *sys.path]):
     import anim_package
     import linux_deb
     import macos_target
+    import web_fonts
     import windows_portable
 
     import build
 
 
 class Selection(unittest.TestCase):
+    def test_spawned_helper_does_not_import_the_editor(self):
+        probe = """
+import runpy, sys
+runpy.run_path('main.py', run_name='__mp_main__')
+from app.desktop import host
+print(sorted({'app.ui.app', 'flet', 'flet_anim', 'numpy'} & set(sys.modules)))
+"""
+        loaded = subprocess.check_output([sys.executable, "-B", "-c", probe], cwd=ROOT, text=True)
+        self.assertEqual(loaded.strip(), "[]")
+
+    def test_font_cache_repairs_truncation_retries_with_a_limit_and_reuses_the_result(self):
+        valid = b"wOF2" + bytes(4) + (64).to_bytes(4) + bytes(52)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(web_fonts, "FONTS", Path(folder)), \
+                mock.patch.object(web_fonts, "ROOT", Path(folder).parent), \
+                mock.patch.object(web_fonts, "names", return_value=["noto.woff2"]), \
+                mock.patch.object(web_fonts.time, "sleep") as delay, \
+                mock.patch.object(web_fonts.urllib.request, "urlopen") as fetch:
+            font = Path(folder) / "noto.woff2"
+            font.write_bytes(valid[:-1])
+            fetch.side_effect = [TimeoutError(), io.BytesIO(valid[:-1]), io.BytesIO(valid)]
+            web_fonts.ensure()
+            web_fonts.ensure()
+            self.assertEqual((font.read_bytes(), fetch.call_count, delay.call_count), (valid, 3, 2))
+            font.unlink()
+            fetch.side_effect = TimeoutError()
+            with self.assertRaises(OSError):
+                web_fonts.ensure()
+            self.assertEqual(fetch.call_count, 7)
+            self.assertFalse(font.exists())
+
     def test_lock_and_packager_agree(self):
         manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
         self.assertEqual(manifest["workspace"]["version"], __version__)

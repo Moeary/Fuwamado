@@ -27,6 +27,7 @@ class ImportResult:
     files: int
     size: int
     created: bool
+    copies: tuple[tuple[Path, Path], ...] = ()
 
 
 def _relative(path: Path, root: Path) -> Path:
@@ -124,6 +125,8 @@ def import_models(library: Library, source_path: str | Path, *, within: Path | N
 
             label = path.name if path.is_dir() else path.stem.removesuffix(".model3")
             destination, created = library.install(result, label, digest, same, root, playback=playback)
-            return ImportResult(destination, len(result.models), len(files), size, created)
+            # Pair only the entries we actually copied. Never guess by title, digest or ZIP extraction path.
+            pairs = () if source.temporary else tuple((root / rel, Path(destination) / rel) for rel in entries)
+            return ImportResult(destination, len(result.models), len(files), size, created, pairs)
     finally:
         source.dispose()

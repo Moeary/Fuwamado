@@ -72,7 +72,10 @@ class ExtractStoreTest(unittest.IsolatedAsyncioTestCase):
         for name, kind in (("hiyori.lpk", "live2d"), ("haru.wpk", "live2d"), ("spineboy.lpk", "spine")):
             entry = tasks[name].output / "model0.json"
             if kind == "spine" and converts:
-                entry = next(self.root.glob("out/**/spine_converted/*/*.json"))
+                # Directory enumeration can return the JSON report before the actual skeleton.
+                report, = self.root.glob("out/**/spine_converted/*/spine_conversion_report.json")
+                entry = Path(json.loads(report.read_text(encoding="utf-8"))["skeleton_path"])
+                self.assertEqual(entry.parent, report.parent)
             self.assertEqual(anim.detect(entry), kind)
             if anim.available(kind):
                 await self.draw(entry)
