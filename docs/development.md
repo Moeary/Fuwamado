@@ -46,6 +46,8 @@ pixi run --locked workbench-test               # 需要支持壁纸层的桌面�
 pixi run --locked workbench-test --compact
 pixi run --locked library-test                 # 需要支持壁纸层的桌面会话，使用隔离数据目录
 pixi run --locked library-test --compact
+pixi run --locked resident-test                # 使用真实托盘，需有可用的图形桌面
+pixi run --locked resident-test --compact
 pixi run --locked local-anim library-test      # 用同级 FletAnim 源码再查库与布局恢复
 pixi run --locked local-anim live2d-test --compact
 pixi run --locked local-anim spine-test
@@ -65,6 +67,8 @@ pixi run --locked -e web python scripts/tools/web_smoke.py --library --workbench
 ```
 
 静态站点同时使用 `--library` 和 `--workbench` 时，测试会导入 ZIP、编辑别名和标签、编排角色与动作，然后断网重载，确认已经保存的片段和播放位置。桌面视口还会核对两名角色的画面。
+
+`resident-test` 在隔离目录中播放 Lumi，检查关闭主窗口后继续绘制、再次启动唤回和托盘故障时恢复主窗口。仅终止测试自身的托盘子进程。登录项的单元测试使用临时文件和模拟注册表，不会修改当前账户的启动项。
 
 新建数据表或升级资源库时，同时更新 `app/core/library_schema.py`、旧数据库迁移测试和备份恢复测试。编排和桌面布局按库内模型编号关联，移动链接目录时要保留该编号。使用浏览器版时，写事务结束后通知持久化层同步。
 
@@ -100,7 +104,7 @@ pixi run --locked build             # 当前平台的标准包，产物在 dist/
 pixi run --locked build --slim      # 单独生成 -slim.zip，保留 Spine 与桌面播放
 pixi run --locked build --deb       # 在 Ubuntu 另生成 .deb，支持与 --slim、--no-zip 组合
 pixi run --locked build --macos-arch x86_64 --no-smoke  # 在 Apple Silicon 上生成 Intel Mac 包
-pixi run --locked build --smoke-wallpaper --smoke-live2d .models/live2d/Haru/Haru.model3.json
+pixi run --locked build --smoke-wallpaper --smoke-resident --smoke-live2d .models/live2d/Haru/Haru.model3.json
 ```
 
 需要 Flutter（首次自动下载）。macOS 需要 Xcode 26 以上，Windows 需要 Visual Studio 的 C++ 工具，Linux 所需的包见 `.github/actions/prepare/action.yml`。
@@ -108,6 +112,8 @@ pixi run --locked build --smoke-wallpaper --smoke-live2d .models/live2d/Haru/Har
 `anim_package.py` 从已安装的平台包核对文件记录和 CPU，按清单复制运行时、来源、许可与 Lumi。Flet 的嵌入式 Python 层只安装固定哈希的通用包，避免重复携带原生文件。标准版还包含手机访问服务和本地字体。精简版排除 Cubism 与手机服务，遇到不完整的集成包时不会自动改用开发机上的 SDK。两个版本分别保存在 `build/flet-out/<平台>` 和 `build/flet-out/<平台>-slim`。
 
 打包检查会启动成品、实际播放 Lumi、打开浮窗、转换模型、编辑副本并启动 PSD 与 MCP 子进程。标准版另检查 Cubism 和仅监听回环地址的手机服务。可选的 `--smoke-wallpaper` 需要真实桌面会话，裸 Xvfb 需另启支持桌面图层的窗口管理器。与 `--smoke-live2d` 合用可检查两种模型同时播放，指定的模型只用于测试。macOS 使用临时签名，未经公证，Windows 未签名。
+
+`--smoke-resident` 需要能接收图标的系统托盘，在成品里核对关闭、继续出帧、唤回与退出。Ubuntu X11 的虚拟显示可在 Openbox、xcompmgr 之外启动 trayer，命令见 [CI 环境准备](../.github/actions/prepare/action.yml)。Linux 桌面已有托盘时无需再启动 trayer。没有可用托盘时应检查应用的退出回退，不能把这种环境用作成功常驻的验收。
 
 ### Mac 交叉构建
 
@@ -130,12 +136,14 @@ pixi run --locked python scripts/tools/windows_portable.py --slim
 
 工作目录为 `build/windows-portable`。文件名带有 `Windows-standalone-amd64`，解压整个 ZIP 后双击 `Fuwamado.exe`。启动器使用相邻的隔离 Python 和官方 Flet 客户端。脚本核对下载摘要、运行时清单及二进制架构。发布前应在 Windows 实机验证标准版的两种模型、精简版的 Lumi、中文路径、手机连接以及资源管理器下的壁纸层。
 
+便携版的 Flet 时区插件依赖系统 `icu.dll`，请使用 Windows 10 1903 或更高版本。旧系统缺少该组件时，客户端可能在主窗口出现前退出。详见 [Microsoft 对 Windows ICU 版本的说明](https://learn.microsoft.com/en-us/windows/win32/intl/international-components-for-unicode--icu-#version-1903-may-2019-update)。
+
 ### Ubuntu 安装包
 
 在 Ubuntu 24.04 上用系统安装器打开对应架构的 `.deb`，也可以在下载目录执行下面的命令。x64 电脑用 `amd64`，ARM64 电脑用 `arm64`。
 
 ```sh
-sudo apt install ./Fuwamado-Linux-amd64-v0.2.0.deb
+sudo apt install ./Fuwamado-Linux-amd64-v0.3.0.deb
 fuwamado
 ```
 
@@ -162,7 +170,51 @@ pixi run --locked -e web python scripts/tools/web_smoke.py --server --android
 ## CI 与发版
 
 - `Tests` 在 Windows x64、macOS arm64 / x64、Ubuntu x64 / ARM64 上检查平台包并跑测试，网页任务使用 Chrome 检查触屏操作、旋转、离线重开、服务端登录与 Android 模型包下载。只改文档时不运行。
-- `Build` 在推送 `v*` 标签时打包标准桌面版与静态网站并创建预发布。Linux 同时构建 ZIP 和 DEB，在 Xvfb、Openbox 和 xcompmgr 上检查壁纸层，并检查 DEB 的菜单入口。手动运行只打包，勾选 `slim` 可构建精简桌面版，勾选 `android` 可另取测试签名的离线 APK。
+- `Build` 在推送版本标签时打包标准桌面版与静态网站。发布任务核对版本、更新说明和同一提交的测试结果，检查五个桌面 ZIP、两个 DEB 和一个网页 ZIP，再创建带校验清单的 GitHub Release **草稿**。Linux 在 Xvfb、Openbox、xcompmgr 和 trayer 上检查壁纸层与关窗续播，并检查 DEB 的菜单入口。
+- 手动运行 `Build` 只生成工作流附件。勾选 `slim` 可构建精简桌面版，勾选 `android` 可另取测试签名的离线 APK。
 
-发版：改 `app/version.py` 和 `pixi.toml` 的版本，写 `docs/releases/v<版本>.md`，推送 `main`，等 `Tests` 通过后再推送标签。
-试用无误后转为正式版：`gh release edit v<版本> --prerelease=false --latest`。
+## Android 签名与发布
+
+将 `app/version.py` 与 `pixi.toml` 设为同一版本，更新下载链接与 `docs/releases/v<版本>.md`，推送 `main`。确认 `Tests` 通过后，在该提交上创建并推送带注释的版本标签。等待 `Build` 创建草稿，签名完成前请保持草稿私有。
+
+### 签名配置
+
+`Sign Android` 只接受版本标签。GitHub 的 `android-release` 环境只允许标签 `v*.*.*`，其中保存两个 Actions Secrets。只有调用 `apksigner` 的步骤读取它们。
+
+| 名称 | 内容 |
+| --- | --- |
+| `FUWAMADO_ANDROID_KEYSTORE_B64` | Base64 编码的 PKCS#12 发布密钥库，别名 `fuwamado-release` |
+| `FUWAMADO_ANDROID_KEYSTORE_PASSWORD` | 密钥库密码 |
+
+发布人本机的 `.env` 采用相同变量名，文件只允许本人读写。请将其视为私钥，单独安全备份，不要提交、打印或上传为工作流附件。保持已有证书不变，签名流程会核对[公开的证书指纹](../android/README.md#安装与签名)。普通开发和测试不需要这些变量。
+
+### 发布步骤
+
+使用与标签一致的干净源码和[匹配的 FletAnim 壁纸构建](../android/README.md#构建)。本机准备两个未签名 APK，保留 FletAnim 的 SDK、开发密钥和测试素材在本地。以下示例在项目根目录执行，需已登录 `gh`。
+
+```sh
+set -eu
+tag=v0.3.0
+test "$(git rev-parse HEAD)" = "$(git rev-parse "$tag^{commit}")"
+test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+pixi run --locked -e web build-android --unsigned
+pixi run --locked -e web build-android --unsigned --reuse-site --wallpaper ../FletAnim
+base="dist/Fuwamado-Android-$tag-unsigned.apk"
+wall="dist/Fuwamado-Android-$tag-wallpaper-unsigned.apk"
+pixi run --locked -e web python scripts/tools/check_android_ui.py "$base" "$wall"
+gh release upload "$tag" "$base" "$wall"
+gh workflow run sign-android.yml --ref "$tag" \
+  -f basic_sha256="$(cut -d' ' -f1 "$base.sha256")" \
+  -f wallpaper_sha256="$(cut -d' ' -f1 "$wall.sha256")"
+```
+
+工作流核对来源摘要、应用标识、版本号和架构，再使用 GitHub Secrets 签名。通过证书与对齐检查后，工作流更新草稿，移除未签名文件，生成涵盖十个成品的 `SHA256SUMS.txt`。若流程中断，请先核对草稿资产，再补齐缺失文件重试。
+
+等 `Sign Android` 成功后，将草稿下载到一个空目录。确认清单只有十个成品，目录中没有调试包或未签名包，校验全部通过并完成试用，再发布为最新版。
+
+```sh
+check=$(mktemp -d)
+gh release download "$tag" -D "$check"
+(cd "$check" && shasum -a 256 -c SHA256SUMS.txt)
+gh release edit "$tag" --draft=false --prerelease=false --latest
+```
