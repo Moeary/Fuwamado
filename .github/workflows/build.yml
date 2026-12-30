@@ -1,7 +1,7 @@
 name: Build
 
-# A v* tag builds every edition and publishes them as a pre-release; run by hand it only builds.
-# After trying the files:  gh release edit <tag> --prerelease=false --latest
+# Keep the release private until the two APKs have been signed and checked.
+# Manual builds only produce workflow artifacts, never a release.
 on:
   push:
     tags: ["v*"]
@@ -40,8 +40,17 @@ jobs:
       - uses: ./.github/actions/prepare
         with:
           flutter: "true"
+      - name: Cache the phone client fonts
+        if: ${{ !inputs.slim }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .native/webfonts
+          key: webfonts-${{ runner.os }}-${{ hashFiles('pixi.lock', 'scripts/tools/web_fonts.py') }}
+      - name: Validate or fetch the fonts before packaging
+        if: ${{ !inputs.slim }}
+        run: pixi run --locked python scripts/tools/web_fonts.py
       - name: Build, check and start the app
-        run: pixi run --locked build ${{ inputs.slim && '--slim' || '' }} ${{ runner.os == 'Linux' && '--smoke-wallpaper --deb' || '' }}
+        run: pixi run --locked build ${{ inputs.slim && '--slim' || '' }} ${{ runner.os == 'Linux' && '--smoke-wallpaper --smoke-resident --deb' || '' }}
       - name: Verify the Ubuntu menu entry and command-line launcher
         if: runner.os == 'Linux'
         run: |
@@ -83,6 +92,7 @@ jobs:
           fi
           pixi run --locked -e web build-android --reuse-site
           (cd dist && sha256sum -c Fuwamado-Android-*.apk.sha256)
+          pixi run --locked -e web python scripts/tools/check_android_ui.py dist/Fuwamado-Android-*.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.android
         with:
@@ -123,9 +133,19 @@ jobs:
         with:
           pattern: build-*
           merge-multiple: true
-          path: dist
-      - name: Publish
+          path: dist/releases/${{ github.ref_name }}
+      - name: Create a release draft for Android signing
         run: |
-          (cd dist && sha256sum Fuwamado-*.zip Fuwamado-*.deb | tee SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "$GITHUB_REF_NAME" \
-            --notes-file "docs/releases/$GITHUB_REF_NAME.md" dist/Fuwamado-*.zip dist/Fuwamado-*.deb dist/SHA256SUMS.txt
+          release="dist/releases/$GITHUB_REF_NAME"
+          (
+            cd "$release"
+            expected=(Fuwamado-{Linux-amd64,Linux-arm64,Windows-amd64,macOS-amd64,macOS-arm64,Web}-"$GITHUB_REF_NAME".zip
+                      Fuwamado-Linux-{amd64,arm64}-"$GITHUB_REF_NAME".deb)
+            for asset in "${expected[@]}"; do test -s "$asset" || { echo "::error::Missing $asset"; exit 1; }; done
+            actual=(Fuwamado-*.zip Fuwamado-*.deb)
+            test "${#actual[@]}" = "${#expected[@]}" || { echo "::error::Unexpected release asset"; exit 1; }
+            sha256sum "${expected[@]}" > SHA256SUMS.txt
+            sha256sum --check SHA256SUMS.txt
+          )
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --target "$GITHUB_SHA" --title "$GITHUB_REF_NAME" \
+            --notes-file "docs/releases/$GITHUB_REF_NAME.md" "$release"/Fuwamado-*.zip "$release"/Fuwamado-*.deb "$release"/SHA256SUMS.txt

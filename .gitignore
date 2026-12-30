@@ -12,6 +12,13 @@ tmp/
 *.log
 .DS_Store
 .env
+.env.*
+!.env.example
+*.jks
+*.p12
+*.keystore
+*.apk
+*.apk.idsig
 .idea/
 .vscode/
 **/__pycache__/

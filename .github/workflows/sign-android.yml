@@ -1,0 +1,113 @@
+name: Sign Android
+
+# Run on the release tag. The draft contains checked desktop/Web packages
+# and two aligned APKs built with --unsigned on the maintainer's machine.
+on:
+  workflow_dispatch:
+    inputs:
+      basic_sha256:
+        description: SHA-256 of the unsigned offline editor
+        type: string
+        required: true
+      wallpaper_sha256:
+        description: SHA-256 of the unsigned wallpaper edition
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    environment: android-release
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      CERT_SHA256: 7241e6601942c8b487a4f11f42ba73719617dc48972b5cb79b4417a0381c70e8
+    # Do not check out or execute repository code in the signing job.
+    steps:
+      - name: Check the tag, test result and unsigned APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASIC: ${{ inputs.basic_sha256 }}
+          WALLPAPER: ${{ inputs.wallpaper_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$BASIC" =~ ^[a-f0-9]{64}$ && "$WALLPAPER" =~ ^[a-f0-9]{64}$ ]]
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh run list -w test.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)" -gt 0
+          gh release download "$TAG" --pattern "Fuwamado-Android-$TAG*-unsigned.apk"
+          printf '%s  %s\n' "$BASIC" "Fuwamado-Android-$TAG-unsigned.apk" \
+            "$WALLPAPER" "Fuwamado-Android-$TAG-wallpaper-unsigned.apk" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then sdkmanager "build-tools;35.0.0"; fi
+          echo "$tools" >> "$GITHUB_PATH"
+          version="${TAG#v}"
+          IFS=. read -r major minor patch <<<"$version"
+          code=$((10000 * major + 100 * minor + patch))
+          for flavor in "" -wallpaper; do
+            apk="Fuwamado-Android-$TAG$flavor-unsigned.apk"
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            metadata=$("$tools/aapt2" dump badging "$apk")
+            grep -F "package: name='io.github.moeary.fuwamado' versionCode='$code' versionName='$version'" <<<"$metadata"
+            if grep -Eq '^application-debuggable|^uses-permission' <<<"$metadata"; then exit 1; fi
+            if [[ -n "$flavor" ]]; then
+              grep -Fx "provides-component:'wallpaper'" <<<"$metadata"
+              grep -Fx "native-code: 'arm64-v8a' 'x86_64'" <<<"$metadata"
+            elif grep -Eq "^native-code:|^provides-component:'wallpaper'" <<<"$metadata"; then
+              exit 1
+            fi
+          done
+      - name: Sign both editions with the dedicated Android identity
+        env:
+          KEYSTORE: ${{ secrets.FUWAMADO_ANDROID_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.FUWAMADO_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/fuwamado.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          unset KEYSTORE
+          for flavor in "" -wallpaper; do
+            stem="Fuwamado-Android-$TAG$flavor"
+            apksigner sign --ks "$key" --ks-type PKCS12 --ks-key-alias fuwamado-release \
+              --ks-pass env:STORE_PASS --v4-signing-enabled false --out "$stem.apk" "$stem-unsigned.apk"
+          done
+      - name: Verify the certificate and update only this draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          android=("Fuwamado-Android-$TAG.apk" "Fuwamado-Android-$TAG-wallpaper.apk")
+          for apk in "${android[@]}"; do
+            zipalign -c -P 16 4 "$apk"
+            details=$(apksigner verify --verbose --print-certs "$apk")
+            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" <<<"$details"
+            grep -Fx "Number of signers: 1" <<<"$details"
+          done
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh release download "$TAG" -p SHA256SUMS.txt -p '*.zip' -p '*.deb'
+          desktop=(Fuwamado-{Linux-amd64,Linux-arm64,Windows-amd64,macOS-amd64,macOS-arm64,Web}-"$TAG".zip
+                   Fuwamado-Linux-{amd64,arm64}-"$TAG".deb)
+          sha256sum "${desktop[@]}" > desktop.txt
+          head -n 8 SHA256SUMS.txt | diff -u desktop.txt -
+          sha256sum "${desktop[@]}" "${android[@]}" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          gh release upload "$TAG" "${android[@]}" SHA256SUMS.txt --clobber
+          for flavor in "" -wallpaper; do
+            gh release delete-asset "$TAG" "Fuwamado-Android-$TAG$flavor-unsigned.apk" --yes
+          done
+          printf '%s\n' "${desktop[@]}" "${android[@]}" SHA256SUMS.txt | sort > expected.txt
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort | diff -u expected.txt -
